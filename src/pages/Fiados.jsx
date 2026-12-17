@@ -58,7 +58,7 @@ export default function Fiados() {
   useEffect(() => { load(); }, [filter]);
 
   const totalPagado = pagos.reduce((s, p) => s + parseFloat(p.monto || 0), 0);
-  const totalDeuda  = deudas.reduce((s, v) => s + (v.estado === 'pendiente' ? parseFloat(v.total || 0) : 0), 0);
+  const totalDeuda = deudas.reduce((s, v) => s + parseFloat(v.total || 0), 0);
   const saldoPendiente = Math.max(0, totalDeuda - totalPagado);
 
   const registrarPago = async () => {
