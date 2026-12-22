@@ -40,16 +40,33 @@ export function AuthProvider({ children }) {
   }, [loadUsuarios]);
 
   useEffect(() => {
-    if (!session) return;
+    if (!session) {
+      setOperator(null);
+      sessionStorage.removeItem(OPERATOR_KEY);
+      return;
+    }
+    if (!usuarios.length) return;
+    const authUser = usuarios.find((u) => u.auth_id === session.user.id);
     const saved = sessionStorage.getItem(OPERATOR_KEY);
-    if (saved) {
-      try {
-        setOperator(JSON.parse(saved));
-      } catch {
+    if (!authUser || !saved) {
+      setOperator(null);
+      sessionStorage.removeItem(OPERATOR_KEY);
+      return;
+    }
+    try {
+      const parsed = JSON.parse(saved);
+      if (parsed.id === authUser.id) {
+        // Use the database record as the canonical role/name, never cached values.
+        setOperator(authUser);
+      } else {
+        setOperator(null);
         sessionStorage.removeItem(OPERATOR_KEY);
       }
+    } catch {
+      setOperator(null);
+      sessionStorage.removeItem(OPERATOR_KEY);
     }
-  }, [session]);
+  }, [session, usuarios]);
 
   const signIn = async (email, password) => {
     const { data, error } = await supabase.auth.signInWithPassword({ email, password });
@@ -64,22 +81,21 @@ export function AuthProvider({ children }) {
   };
 
   const verifyPin = async (userId, pin) => {
-    const { data, error } = await supabase
-      .from('usuarios')
-      .select('id, nombre, rol')
-      .eq('id', userId)
-      .eq('pin', pin)
-      .eq('activo', true)
-      .maybeSingle();
+    if (!session?.user?.id) return null;
+    const { data, error } = await supabase.rpc('rpc_verificar_pin', {
+      p_usuario_id: userId,
+      p_pin: pin,
+    });
 
     if (error) throw error;
-    if (!data) return null;
-    return data;
+    return data?.[0] || null;
   };
 
   const setOperatorUser = (user) => {
-    setOperator(user);
-    sessionStorage.setItem(OPERATOR_KEY, JSON.stringify(user));
+    const canonical = usuarios.find((u) => u.id === user.id && u.auth_id === session?.user?.id);
+    if (!canonical) throw new Error('El usuario no corresponde a la sesión autenticada');
+    setOperator(canonical);
+    sessionStorage.setItem(OPERATOR_KEY, JSON.stringify({ id: canonical.id }));
   };
 
   const switchOperator = async (userId, pin) => {

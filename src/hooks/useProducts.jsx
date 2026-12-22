@@ -1,5 +1,5 @@
 import { createContext, useContext, useState, useCallback } from 'react';
-import { supabase } from '../lib/supabase';
+import { supabase, fetchAllRows } from '../lib/supabase';
 
 const ProductsContext = createContext(null);
 
@@ -24,8 +24,13 @@ export function ProductsProvider({ children }) {
   }, []);
 
   const loadTopSellers = useCallback(async (limit = 8) => {
-    const { data } = await supabase.from('venta_items').select('producto_id, cantidad');
-    if (!data) { setTopSellerIds([]); return; }
+    let data;
+    try {
+      data = await fetchAllRows(() => supabase.from('venta_items').select('producto_id, cantidad, id').order('id'));
+    } catch {
+      setTopSellerIds([]);
+      return;
+    }
     const totals = {};
     data.forEach((i) => { totals[i.producto_id] = (totals[i.producto_id] || 0) + i.cantidad; });
     const sorted = Object.entries(totals)
@@ -70,47 +75,19 @@ export function ProductsProvider({ children }) {
     })
     .filter(Boolean);
 
-  const registerSale = async (operatorId, extraData = {}) => {
-    const items = cartItems.map((p) => ({
-      producto_id: p.id,
-      nombre_producto: p.nombre,
-      precio_unitario: p.precio,
-      cantidad: p.qty,
-    }));
+  const registerSale = async (extraData = {}) => {
+    const items = cartItems.map((p) => ({ producto_id: p.id, cantidad: p.qty }));
+    const { data: ventaId, error } = await supabase.rpc('rpc_registrar_venta', {
+      p_metodo_pago: selectedPay,
+      p_items: items,
+      p_extra: extraData,
+    });
 
-    const total = cartTotal;
-
-    const { data: venta, error: ventaErr } = await supabase
-      .from('ventas')
-      .insert({
-        usuario_id: operatorId,
-        total,
-        metodo_pago: selectedPay,
-        ...extraData,
-      })
-      .select()
-      .single();
-
-    if (ventaErr) throw ventaErr;
-
-    const { error: itemsErr } = await supabase.from('venta_items').insert(
-      items.map((i) => ({ ...i, venta_id: venta.id }))
-    );
-    if (itemsErr) throw itemsErr;
-
-    for (const item of items) {
-      const p = products.find((x) => x.id === item.producto_id);
-      if (p) {
-        await supabase
-          .from('productos')
-          .update({ stock: p.stock - item.cantidad })
-          .eq('id', item.producto_id);
-      }
-    }
+    if (error) throw error;
 
     clearCart();
     await loadProducts();
-    return venta;
+    return { id: ventaId };
   };
 
   return (
