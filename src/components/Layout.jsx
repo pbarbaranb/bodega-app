@@ -15,9 +15,9 @@ export default function Layout() {
   const { operator, isAdmin, signOut } = useAuth();
   const navigate = useNavigate();
 
-  const handleSwitch = () => {
-    sessionStorage.removeItem('bodega_operator');
-    navigate('/login', { state: { needOperator: true } });
+  const handleSwitch = async () => {
+    await signOut();
+    navigate('/login');
   };
 
   const visibleTabs = TABS.filter((t) => !t.adminOnly || isAdmin);
@@ -36,7 +36,7 @@ export default function Layout() {
         </div>
         <div className="flex items-center gap-2">
           <button onClick={handleSwitch} className="rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-bodega shadow-sm">
-            Cambiar
+            Cambiar cuenta
           </button>
           <button onClick={signOut} className="rounded-xl bg-white px-3 py-2 text-xs font-extrabold text-red shadow-sm">
             Salir

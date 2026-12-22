@@ -1,5 +1,5 @@
 import { useEffect, useState, useRef } from 'react';
-import { supabase, formatMoney, formatDateTime } from '../lib/supabase';
+import { supabase, formatMoney, formatDateTime, getPeruDate } from '../lib/supabase';
 import { callClaude, parseClaudeJson, fileToBase64 } from '../lib/claude';
 import { useToast } from '../components/ui/Toast';
 import { Card, CenterModal, Btn, Input, Select } from '../components/ui/Modal';
@@ -32,9 +32,9 @@ export default function Compras() {
   const [editOpen, setEditOpen]   = useState(false);
   const [editItem, setEditItem]   = useState(null);
 
-  function today() { return new Date().toISOString().split('T')[0]; }
+  function today() { return getPeruDate(); }
   function newItem(defaultCatId = '') {
-    return { nombre: '', categoria_id: defaultCatId, paquetes: '1', unidades_por_paquete: '1', costo_total: '', precio_venta: '', esProductoExistente: false, producto_id: '' };
+    return { nombre: '', categoria_id: defaultCatId, paquetes: '1', unidades_por_paquete: '1', costo_total: '', precio_venta: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
   }
 
   const load = async () => {
@@ -42,7 +42,7 @@ export default function Compras() {
     const [{ data: comp }, { data: cats }, { data: prods }] = await Promise.all([
       supabase.from('compras').select('*').order('created_at', { ascending: false }),
       supabase.from('categorias').select('*').order('nombre'),
-      supabase.from('productos').select('id, nombre, precio').eq('activo', true).order('nombre'),
+      supabase.from('productos').select('id, nombre, precio, stock, categoria_id, unidad_compra, unidades_por_presentacion, unidad_venta').eq('activo', true).order('nombre'),
     ]);
     setCompras(comp || []);
     setCategories(cats || []);
@@ -90,7 +90,7 @@ Responde SOLO JSON sin backticks:
           const ct   = parseFloat(i.costo_total) || 0;
           const cu   = ct / (paq * upaq);
           const pvSug = Math.ceil(cu * 1.4 * 10) / 10;
-          return { nombre: i.nombre || '', categoria_id: defaultCatId, paquetes: String(paq), unidades_por_paquete: String(upaq), costo_total: String(ct), precio_venta: pvSug.toFixed(2), esProductoExistente: false, producto_id: '' };
+          return { nombre: i.nombre || '', categoria_id: defaultCatId, paquetes: String(paq), unidades_por_paquete: String(upaq), costo_total: String(ct), precio_venta: pvSug.toFixed(2), unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
         }),
       });
       setScanStep(3);
@@ -101,56 +101,53 @@ Responde SOLO JSON sin backticks:
   };
 
   // ── GUARDAR (scan o manual) ──────────────────────────────────
-  const guardarCompra = async (proveedor, fecha, items) => {
-    const validos = items.filter((i) => (i.nombre?.trim() || i.producto_id) && parseFloat(i.costo_total) > 0);
+  const guardarCompra = async (proveedor, fecha, items, notas = '') => {
+    const normalizarNombre = (value) => (value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').trim().replace(/\s+/g, ' ').toLowerCase();
+    const itemsVinculados = items.map((item) => {
+      if (item.producto_id || !item.nombre?.trim()) return item;
+      const match = products.find((p) => normalizarNombre(p.nombre) === normalizarNombre(item.nombre));
+      if (!match) return item;
+      return {
+        ...item,
+        producto_id: String(match.id),
+        nombre: match.nombre,
+        categoria_id: match.categoria_id ? String(match.categoria_id) : item.categoria_id,
+        precio_venta: String(match.precio),
+        unidad_compra: match.unidad_compra || item.unidad_compra,
+        unidad_venta: match.unidad_venta || item.unidad_venta,
+        unidades_por_paquete: match.unidades_por_presentacion ? String(match.unidades_por_presentacion) : item.unidades_por_paquete,
+      };
+    });
+    const validos = itemsVinculados.filter((i) => (i.nombre?.trim() || i.producto_id) && parseFloat(i.costo_total) > 0);
     if (!proveedor.trim() || !validos.length) { showToast('Completa proveedor y al menos un producto', 'error'); return; }
+    const cantidadesValidas = validos.every((i) =>
+      Number.isInteger(Number(i.paquetes)) && Number(i.paquetes) > 0 &&
+      Number.isInteger(Number(i.unidades_por_paquete)) && Number(i.unidades_por_paquete) > 0 &&
+      Number.isFinite(Number(i.costo_total)) && Number(i.costo_total) > 0
+    );
+    if (!cantidadesValidas) {
+      showToast('Verifica paquetes, unidades por presentación y costo', 'error');
+      return;
+    }
     setSaving(true);
     try {
-      // 1. Crear cabecera de compra
-      const totalPagado = validos.reduce((s, i) => s + parseFloat(i.costo_total), 0);
-      const { data: compra } = await supabase.from('compras').insert({ proveedor: proveedor.trim(), total_pagado: totalPagado, fecha_compra: fecha }).select().single();
-
-      // 2. Por cada item crear/actualizar producto y registrar costo
-      for (const item of validos) {
-        const paq    = parseInt(item.paquetes) || 1;
-        const upaq   = parseInt(item.unidades_por_paquete) || 1;
-        const total  = parseFloat(item.costo_total);
-        const totalU = paq * upaq;
-        const cu     = total / totalU;
-        const pv     = parseFloat(item.precio_venta) || cu * 1.4;
-
-        let prodId = item.producto_id ? parseInt(item.producto_id) : null;
-
-        if (!prodId) {
-          // Crear producto nuevo
-          const { data: prod } = await supabase.from('productos').insert({
-            nombre: item.nombre.trim(),
-            categoria_id: parseInt(item.categoria_id),
-            precio: pv,
-            stock: totalU,
-            activo: true,
-          }).select().single();
-          prodId = prod.id;
-        } else {
-          // Sumar stock al producto existente
-          const prod = products.find((p) => p.id === prodId);
-          if (prod) await supabase.from('productos').update({ stock: (prod.stock || 0) + totalU }).eq('id', prodId);
-        }
-
-        // Registrar costo
-        await supabase.from('costos').insert({
-          producto_id: prodId,
-          compra_id: compra.id,
-          proveedor: proveedor.trim(),
-          costo_total: total,
-          paquetes: paq,
-          unidades_por_paquete: upaq,
-          total_unidades: totalU,
-          unidades: totalU,
-          costo_unitario: cu,
-          precio_venta: pv,
-        });
-      }
+      const { error } = await supabase.rpc('rpc_registrar_compra', {
+        p_proveedor: proveedor.trim(),
+        p_fecha_compra: fecha || today(),
+        p_notas: notas.trim() || null,
+        p_items: validos.map((item) => ({
+          producto_id: item.producto_id ? Number(item.producto_id) : null,
+          nombre: item.nombre?.trim() || null,
+          categoria_id: item.categoria_id ? Number(item.categoria_id) : null,
+          paquetes: Number(item.paquetes),
+          unidades_por_paquete: Number(item.unidades_por_paquete),
+          costo_total: Number(item.costo_total),
+          precio_venta: item.precio_venta ? Number(item.precio_venta) : null,
+          unidad_compra: item.unidad_compra || null,
+          unidad_venta: item.unidad_venta || null,
+        })),
+      });
+      if (error) throw error;
 
       showToast(`✅ ${validos.length} productos guardados`, 'success');
       setScanOpen(false); setManualOpen(false);
@@ -163,27 +160,22 @@ Responde SOLO JSON sin backticks:
   };
 
   // ── EDITAR ITEM DE COMPRA ────────────────────────────────────
-  const openEdit = (item) => { setEditItem({ ...item }); setEditOpen(true); };
+  const openEdit = (item) => { setEditItem({ ...item, precio_venta: item.productos?.precio ?? item.precio_venta ?? '' }); setEditOpen(true); };
 
   const saveEdit = async () => {
     if (!editItem) return;
-    const paq   = parseInt(editItem.paquetes) || 1;
-    const upaq  = parseInt(editItem.unidades_por_paquete) || 1;
-    const total = parseFloat(editItem.costo_total) || 0;
-    const totalU = paq * upaq;
-    const cu    = total / totalU;
-    const pv    = parseFloat(editItem.precio_venta) || cu * 1.4;
+    const pv = Number(editItem.precio_venta);
+    if (!Number.isFinite(pv) || pv < 0) {
+      showToast('Ingresa un precio de venta válido', 'error');
+      return;
+    }
     try {
-      await supabase.from('costos').update({
-        paquetes: paq, unidades_por_paquete: upaq,
-        total_unidades: totalU, unidades: totalU,
-        costo_total: total, costo_unitario: cu, precio_venta: pv,
-      }).eq('id', editItem.id);
-      await supabase.from('productos').update({ precio: pv }).eq('id', editItem.producto_id);
+      const { error: productError } = await supabase.from('productos').update({ precio: pv }).eq('id', editItem.producto_id);
+      if (productError) throw productError;
       showToast('✅ Actualizado', 'success');
       setEditOpen(false);
       await loadDetalle(selected);
-    } catch { showToast('Error actualizando', 'error'); }
+    } catch (error) { showToast(error.message || 'Error actualizando', 'error'); }
   };
 
   // ── HELPERS UI ───────────────────────────────────────────────
@@ -198,6 +190,29 @@ Responde SOLO JSON sin backticks:
     items[idx] = { ...items[idx], [field]: value };
     setManualItems(items);
   };
+
+  const linkExistingProduct = (items, idx, productId) => {
+    const product = products.find((p) => String(p.id) === String(productId));
+    const next = [...items];
+    next[idx] = {
+      ...next[idx],
+      producto_id: product ? String(product.id) : '',
+      nombre: product ? product.nombre : next[idx].nombre,
+      categoria_id: product?.categoria_id ? String(product.categoria_id) : next[idx].categoria_id,
+      precio_venta: product ? String(product.precio) : next[idx].precio_venta,
+      unidades_por_paquete: product?.unidades_por_presentacion ? String(product.unidades_por_presentacion) : next[idx].unidades_por_paquete,
+      unidad_compra: product?.unidad_compra || '',
+      unidad_venta: product?.unidad_venta || '',
+    };
+    return next;
+  };
+
+  const updateExtractedProduct = (idx, productId) => setExtracted((prev) => ({
+    ...prev,
+    items: linkExistingProduct(prev.items, idx, productId),
+  }));
+
+  const updateManualProduct = (idx, productId) => setManualItems((prev) => linkExistingProduct(prev, idx, productId));
 
   const calcPreview = (item) => {
     const paq  = parseInt(item.paquetes) || 1;
@@ -254,24 +269,12 @@ Responde SOLO JSON sin backticks:
         </Card>
 
         {/* Modal editar item */}
-        <CenterModal open={editOpen} onClose={() => setEditOpen(false)} title="Editar producto de compra">
+        <CenterModal open={editOpen} onClose={() => setEditOpen(false)} title="Actualizar precio de venta">
           {editItem && (
             <>
               <div className="mb-3 rounded-xl bg-cream p-3 text-sm font-extrabold">{editItem.productos?.nombre}</div>
-              <div className="grid grid-cols-2 gap-2">
-                <Input label="Paquetes" type="number" min="1" value={editItem.paquetes || 1} onChange={(e) => setEditItem({ ...editItem, paquetes: e.target.value })} />
-                <Input label="Uds/paquete" type="number" min="1" value={editItem.unidades_por_paquete || 1} onChange={(e) => setEditItem({ ...editItem, unidades_por_paquete: e.target.value })} />
-              </div>
-              <Input label="Costo total pagado (S/)" type="number" step="0.01" value={editItem.costo_total} onChange={(e) => setEditItem({ ...editItem, costo_total: e.target.value })} />
+              <p className="mb-3 rounded-xl bg-yellow/15 p-3 text-xs font-bold">La compra y su costo son históricos. Aquí solo puedes cambiar el precio de venta actual.</p>
               <Input label="Precio de venta (S/)" type="number" step="0.10" value={editItem.precio_venta || editItem.productos?.precio || ''} onChange={(e) => setEditItem({ ...editItem, precio_venta: e.target.value })} />
-              {/* Vista previa */}
-              {(() => { const p = calcPreview(editItem); return (
-                <div className="mb-3 rounded-xl bg-cream p-3 text-center text-xs grid grid-cols-3 gap-2">
-                  <div><div className="text-muted font-bold">Costo/ud</div><div className="font-mono font-extrabold">{formatMoney(p.cu)}</div></div>
-                  <div><div className="text-muted font-bold">Total uds</div><div className="font-mono font-extrabold">{p.totalU}</div></div>
-                  <div><div className="text-muted font-bold">Margen</div><div className={`font-mono font-extrabold ${p.margen >= 30 ? 'text-bodega' : p.margen >= 15 ? 'text-yellow' : 'text-red'}`}>{p.margen.toFixed(0)}%</div></div>
-                </div>
-              ); })()}
               <Btn onClick={saveEdit}>✅ Guardar cambios</Btn>
               <Btn variant="ghost" onClick={() => setEditOpen(false)}>Cancelar</Btn>
             </>
@@ -338,13 +341,17 @@ Responde SOLO JSON sin backticks:
           <>
             <Input label="Proveedor" value={extracted.proveedor} onChange={(e) => setExtracted({ ...extracted, proveedor: e.target.value })} />
             <Input label="Fecha de compra" type="date" value={extracted.fecha_compra} onChange={(e) => setExtracted({ ...extracted, fecha_compra: e.target.value })} />
-            <p className="mb-2 text-xs font-bold text-muted">Verifica y corrige — se crearán {extracted.items.length} productos nuevos</p>
+            <p className="mb-2 text-xs font-bold text-muted">Verifica cada línea. Vincúlala a un producto existente o crea uno nuevo.</p>
 
             <div className="max-h-96 space-y-3 overflow-y-auto">
               {extracted.items.map((item, idx) => {
                 const prev = calcPreview(item);
                 return (
                   <div key={idx} className="rounded-xl bg-cream p-3">
+                    <Select label="Producto existente (opcional)" value={item.producto_id} onChange={(e) => updateExtractedProduct(idx, e.target.value)}>
+                      <option value="">Crear producto nuevo</option>
+                      {products.map((p) => <option key={p.id} value={p.id}>{p.nombre} · stock {p.stock}</option>)}
+                    </Select>
                     <input className="mb-2 w-full rounded-lg bg-white p-2 text-sm font-extrabold" value={item.nombre} onChange={(e) => updateExtractedItem(idx, 'nombre', e.target.value)} placeholder="Nombre del producto" />
                     <select className="mb-2 w-full rounded-lg bg-white p-2 text-xs font-bold" value={item.categoria_id} onChange={(e) => updateExtractedItem(idx, 'categoria_id', e.target.value)}>
                       {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
@@ -384,6 +391,10 @@ Responde SOLO JSON sin backticks:
             const prev = calcPreview(item);
             return (
               <div key={idx} className="rounded-xl bg-cream p-3">
+                <Select label="Producto existente (opcional)" value={item.producto_id} onChange={(e) => updateManualProduct(idx, e.target.value)}>
+                  <option value="">Crear producto nuevo</option>
+                  {products.map((p) => <option key={p.id} value={p.id}>{p.nombre} · stock {p.stock}</option>)}
+                </Select>
                 <input className="mb-2 w-full rounded-lg bg-white p-2 text-sm font-extrabold" value={item.nombre} onChange={(e) => updateManualItem(idx, 'nombre', e.target.value)} placeholder="Nombre del producto" />
                 <select className="mb-2 w-full rounded-lg bg-white p-2 text-xs font-bold" value={item.categoria_id} onChange={(e) => updateManualItem(idx, 'categoria_id', e.target.value)}>
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
@@ -410,7 +421,7 @@ Responde SOLO JSON sin backticks:
         <Btn variant="ghost" onClick={() => setManualItems([...manualItems, newItem(categories[0]?.id || '')])} className="mt-2">
           + Agregar otro producto
         </Btn>
-        <Btn disabled={saving} onClick={() => guardarCompra(manualForm.proveedor, manualForm.fecha_compra, manualItems)}>
+        <Btn disabled={saving} onClick={() => guardarCompra(manualForm.proveedor, manualForm.fecha_compra, manualItems, manualForm.notas)}>
           {saving ? 'Guardando...' : '💾 Guardar compra'}
         </Btn>
         <Btn variant="ghost" onClick={() => setManualOpen(false)}>Cancelar</Btn>

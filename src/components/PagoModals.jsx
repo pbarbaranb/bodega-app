@@ -1,5 +1,4 @@
 import { useState, useRef, useEffect } from 'react';
-import { useAuth } from '../hooks/useAuth';
 import { useProducts } from '../hooks/useProducts';
 import { useToast } from '../components/ui/Toast';
 import { callClaude, parseClaudeJson, fileToBase64 } from '../lib/claude';
@@ -9,7 +8,6 @@ import Spinner from '../components/ui/Spinner';
 
 // ── PAGO YAPE/PLIN ──────────────────────────────────────────
 export function PagoPlinModal({ open, onClose, total, onSuccess }) {
-  const { operator } = useAuth();
   const { registerSale } = useProducts();
   const { showToast } = useToast();
   const [step, setStep] = useState(1);
@@ -53,10 +51,10 @@ Responde SOLO JSON sin backticks:
     try {
       let voucherUrl = null;
       if (photo?.file) voucherUrl = await uploadImage(photo.file, `voucher_${Date.now()}.jpg`, 'vouchers').catch(() => null);
-      await registerSale(operator.id, { monto_yape: parseFloat(fields.monto) || total, numero_operacion: fields.operacion.trim(), fecha_hora: fields.fecha.trim(), nombre_pagador: fields.pagador.trim(), voucher_url: voucherUrl });
+      await registerSale({ monto_yape: parseFloat(fields.monto) || total, numero_operacion: fields.operacion.trim(), fecha_hora: fields.fecha.trim(), nombre_pagador: fields.pagador.trim(), voucher_url: voucherUrl });
       setReceipt(fields); setStep(3);
       showToast('Pago confirmado', 'success');
-    } catch { showToast('Error registrando venta', 'error'); } finally { setSaving(false); }
+    } catch (err) { showToast(err.message || 'Error registrando venta', 'error'); } finally { setSaving(false); }
   };
 
   return (
@@ -113,7 +111,6 @@ Responde SOLO JSON sin backticks:
 
 // ── PAGO EFECTIVO ────────────────────────────────────────────
 export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
-  const { operator } = useAuth();
   const { registerSale } = useProducts();
   const { showToast } = useToast();
   const [recibido, setRecibido] = useState('');
@@ -132,10 +129,10 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
     if (!canConfirm) return;
     setSaving(true);
     try {
-      await registerSale(operator.id, { monto_recibido: rec, vuelto: Math.max(0, vuelto) });
+      await registerSale({ monto_recibido: rec, vuelto: Math.max(0, vuelto) });
       showToast(`✅ Cobrado. ${vuelto > 0 ? `Vuelto: ${formatMoney(vuelto)}` : 'Pago exacto'}`, 'success');
       onSuccess?.(); handleClose();
-    } catch { showToast('Error registrando venta', 'error'); } finally { setSaving(false); }
+    } catch (err) { showToast(err.message || 'Error registrando venta', 'error'); } finally { setSaving(false); }
   };
 
   return (
@@ -169,7 +166,6 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
 
 // ── PAGO FIADO ───────────────────────────────────────────────
 export function PagoFiadoModal({ open, onClose, total, onSuccess }) {
-  const { operator } = useAuth();
   const { registerSale } = useProducts();
   const { showToast } = useToast();
   const [clientes, setClientes] = useState([]);
@@ -195,13 +191,14 @@ export function PagoFiadoModal({ open, onClose, total, onSuccess }) {
     try {
       let finalClienteId = clienteId;
       if (!clienteId && newName.trim()) {
-        const { data } = await supabase.from('clientes').insert({ nombre: newName.trim(), telefono: newPhone.trim() || null }).select().single();
+        const { data, error } = await supabase.from('clientes').insert({ nombre: newName.trim(), telefono: newPhone.trim() || null }).select().single();
+        if (error) throw error;
         finalClienteId = data.id;
       }
-      await registerSale(operator.id, { cliente_id: parseInt(finalClienteId), estado: 'pendiente' });
+      await registerSale({ cliente_id: parseInt(finalClienteId) });
       showToast(`📒 Fiado registrado a ${clientes.find((c) => c.id == finalClienteId)?.nombre || newName}`, 'success');
       onSuccess?.(); handleClose();
-    } catch { showToast('Error registrando fiado', 'error'); } finally { setSaving(false); }
+    } catch (err) { showToast(err.message || 'Error registrando fiado', 'error'); } finally { setSaving(false); }
   };
 
   return (
