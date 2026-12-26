@@ -36,5 +36,23 @@ export function formatDateTime(iso) {
   });
 }
 
+export function getPeruDate(value = new Date()) {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: 'America/Lima', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(value instanceof Date ? value : new Date(value));
+  const part = (type) => parts.find((p) => p.type === type)?.value;
+  return `${part('year')}-${part('month')}-${part('day')}`;
+}
+
+export async function fetchAllRows(buildQuery, pageSize = 1000) {
+  const rows = [];
+  for (let from = 0; ; from += pageSize) {
+    const { data, error } = await buildQuery().range(from, from + pageSize - 1);
+    if (error) throw error;
+    rows.push(...(data || []));
+    if (!data || data.length < pageSize) return rows;
+  }
+}
+
 export const AVATARS = { Pedro: '👨‍💼', Mamá: '👩‍🍳', Hermano: '👦' };
 export const BILLETES = [500, 200, 100, 50, 20, 10, 5, 2, 1];

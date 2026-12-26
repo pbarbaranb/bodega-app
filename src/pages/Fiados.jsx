@@ -19,12 +19,15 @@ export default function Fiados() {
   const [filter, setFilter]       = useState('pendientes'); // 'pendientes' | 'todos'
 
   const load = async () => {
-    setLoading(true);
-    const { data } = await supabase
-      .from('ventas')
-      .select('id, total, created_at, estado, cliente_id, venta_items(nombre_producto, cantidad), clientes(id, nombre, telefono)')
-      .eq('metodo_pago', 'fiado')
-      .order('created_at', { ascending: false });
+    if (!selected && clientes.length === 0) setLoading(true);
+    const [{ data }, { data: pagosData }] = await Promise.all([
+      supabase
+        .from('ventas')
+        .select('id, total, created_at, estado, cliente_id, venta_items(nombre_producto, cantidad), clientes(id, nombre, telefono)')
+        .eq('metodo_pago', 'fiado')
+        .order('created_at', { ascending: false }),
+      supabase.from('fiado_pagos').select('cliente_id, monto'),
+    ]);
 
     // Agrupar por cliente
     const map = {};
@@ -33,10 +36,17 @@ export default function Fiados() {
       if (!c) return;
       if (!map[c.id]) map[c.id] = { ...c, ventas: [], totalDeuda: 0 };
       map[c.id].ventas.push(v);
-      if (v.estado === 'pendiente') map[c.id].totalDeuda += parseFloat(v.total || 0);
+      map[c.id].totalDeuda += parseFloat(v.total || 0);
     });
 
-    const list = Object.values(map);
+    const pagadoPorCliente = {};
+    (pagosData || []).forEach((p) => {
+      pagadoPorCliente[p.cliente_id] = (pagadoPorCliente[p.cliente_id] || 0) + parseFloat(p.monto || 0);
+    });
+    const list = Object.values(map).map((c) => ({
+      ...c,
+      totalDeuda: Math.max(0, c.totalDeuda - (pagadoPorCliente[c.id] || 0)),
+    }));
     if (filter === 'pendientes') {
       setClientes(list.filter((c) => c.totalDeuda > 0));
     } else {
@@ -62,29 +72,21 @@ export default function Fiados() {
   const saldoPendiente = Math.max(0, totalDeuda - totalPagado);
 
   const registrarPago = async () => {
-    const monto = parseFloat(montoPago);
-    if (!monto || monto <= 0) { showToast('Ingresa un monto válido', 'error'); return; }
-    if (monto > saldoPendiente + 0.01) { showToast(`El monto no puede superar la deuda (${formatMoney(saldoPendiente)})`, 'error'); return; }
+    const valorIngresado = parseFloat(montoPago);
+    const monto = Number.isFinite(valorIngresado)
+      ? Math.round((valorIngresado + Number.EPSILON) * 100) / 100
+      : NaN;
+    if (!Number.isFinite(monto) || monto <= 0) { showToast('Ingresa un monto válido', 'error'); return; }
+    if (monto > saldoPendiente + 0.001) { showToast(`El monto no puede superar la deuda (${formatMoney(saldoPendiente)})`, 'error'); return; }
     setSaving(true);
     try {
-      // Registrar el pago
-      await supabase.from('fiado_pagos').insert({
-        cliente_id: selected.id,
-        monto,
-        metodo_pago: metodoPago,
-        nota: notaPago.trim() || null,
+      const { error } = await supabase.rpc('rpc_registrar_abono', {
+        p_cliente_id: selected.id,
+        p_monto: monto,
+        p_metodo: metodoPago,
+        p_nota: notaPago.trim() || null,
       });
-
-      // Si el pago cubre toda la deuda restante, marcar ventas como pagadas
-      let restante = monto;
-      for (const v of deudas.filter((d) => d.estado === 'pendiente')) {
-        if (restante <= 0) break;
-        const montoVenta = parseFloat(v.total);
-        if (restante >= montoVenta) {
-          await supabase.from('ventas').update({ estado: 'pagado' }).eq('id', v.id);
-          restante -= montoVenta;
-        }
-      }
+      if (error) throw error;
 
       showToast(`✅ Pago de ${formatMoney(monto)} registrado`, 'success');
       setPagoOpen(false);
@@ -92,7 +94,10 @@ export default function Fiados() {
       setNotaPago('');
       await loadDetalle(selected);
       await load();
-    } catch { showToast('Error registrando pago', 'error'); } finally { setSaving(false); }
+    } catch (error) {
+      showToast(error.message || 'Error registrando pago', 'error');
+      await Promise.all([loadDetalle(selected), load()]);
+    } finally { setSaving(false); }
   };
 
   if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;

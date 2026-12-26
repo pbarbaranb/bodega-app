@@ -23,6 +23,7 @@ export default function Login() {
   const [loadingUsers, setLoadingUsers] = useState(false);
 
   const needOperator = location.state?.needOperator || (session && !operator);
+  const authenticatedUsers = usuarios.filter((u) => u.auth_id === session?.user?.id);
 
   // Cargar usuarios cuando hay sesión pero no hay operador seleccionado
   useEffect(() => {
@@ -87,7 +88,7 @@ export default function Login() {
       <div className="mx-auto flex min-h-screen max-w-[480px] flex-col items-center bg-cream px-5 py-10">
         <div className="mb-2 text-5xl">🛒</div>
         <h1 className="text-2xl font-black text-ink">Mi Bodega</h1>
-        <p className="mb-6 text-sm font-bold text-muted">¿Quién registra la venta?</p>
+        <p className="mb-6 text-sm font-bold text-muted">Confirma tu identidad con tu PIN</p>
 
         {/* Loading de usuarios */}
         {loadingUsers ? (
@@ -95,9 +96,9 @@ export default function Login() {
             <Spinner size="lg" />
             <p className="text-sm font-bold text-muted">Cargando usuarios...</p>
           </div>
-        ) : usuarios.length === 0 ? (
+        ) : authenticatedUsers.length === 0 ? (
           <div className="py-8 text-center">
-            <p className="text-sm font-bold text-red">No se encontraron usuarios</p>
+            <p className="text-sm font-bold text-red">Esta cuenta no está vinculada a un operador activo</p>
             <button
               onClick={() => { setLoadingUsers(true); loadUsuarios().finally(() => setLoadingUsers(false)); }}
               className="mt-3 text-xs font-bold text-bodega underline"
@@ -107,7 +108,7 @@ export default function Login() {
           </div>
         ) : (
           <div className="mb-4 grid w-full grid-cols-3 gap-3">
-            {usuarios.map((u) => (
+            {authenticatedUsers.map((u) => (
               <button
                 key={u.id}
                 onClick={() => selectUser(u)}

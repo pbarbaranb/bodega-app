@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { supabase, formatMoney, formatDateTime } from '../lib/supabase';
+import { supabase, formatMoney, formatDateTime, getPeruDate } from '../lib/supabase';
 import { Card, CenterModal } from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
 
@@ -11,13 +11,15 @@ const PERIODS = [
 ];
 
 function getPeriodDate(period) {
-  const now = new Date();
-  if (period === 'today') return now.toISOString().split('T')[0];
+  const today = getPeruDate();
+  if (period === 'today') return today;
   if (period === 'week') {
-    const d = new Date(now); d.setDate(d.getDate() - 7);
+    const [year, month, day] = today.split('-').map(Number);
+    const d = new Date(Date.UTC(year, month - 1, day));
+    d.setUTCDate(d.getUTCDate() - 7);
     return d.toISOString().split('T')[0];
   }
-  if (period === 'month') return now.toISOString().split('T')[0].slice(0, 7);
+  if (period === 'month') return today.slice(0, 7);
   return null;
 }
 
@@ -32,7 +34,7 @@ export default function Historial() {
 
   const load = async () => {
     setLoading(true);
-    const today = new Date().toISOString().split('T')[0];
+    const today = getPeruDate();
 
     let q = supabase
       .from('ventas')
@@ -43,9 +45,9 @@ export default function Historial() {
     if (payFilter) q = q.eq('metodo_pago', payFilter);
 
     const periodDate = getPeriodDate(period);
-    if (period === 'today')  q = q.gte('created_at', `${today}T00:00:00`);
-    else if (period === 'week')  q = q.gte('created_at', `${periodDate}T00:00:00`);
-    else if (period === 'month') q = q.gte('created_at', `${periodDate}-01T00:00:00`);
+    if (period === 'today')  q = q.gte('created_at', `${today}T00:00:00-05:00`);
+    else if (period === 'week')  q = q.gte('created_at', `${periodDate}T00:00:00-05:00`);
+    else if (period === 'month') q = q.gte('created_at', `${periodDate}-01T00:00:00-05:00`);
 
     const [{ data }, { data: low }] = await Promise.all([
       q,
@@ -101,7 +103,7 @@ export default function Historial() {
         </div>
         {stats.fiado > 0 && (
           <div className="rounded-2xl bg-red/10 p-3 col-span-2">
-            <div className="text-[10px] font-bold text-muted">📒 Fiado pendiente</div>
+            <div className="text-[10px] font-bold text-muted">📒 Ventas fiadas en este período</div>
             <div className="font-mono text-base font-bold text-red">{formatMoney(stats.fiado)}</div>
           </div>
         )}

@@ -1,17 +1,22 @@
 import { useEffect, useState, useRef } from 'react';
 import { supabase, uploadImage, formatMoney } from '../lib/supabase';
 import { useToast } from '../components/ui/Toast';
+import { useAuth } from '../hooks/useAuth';
 import { Card, CenterModal, Btn, Input, Select } from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
 
 export default function Productos() {
   const { showToast } = useToast();
+  const { isAdmin } = useAuth();
   const [products, setProducts] = useState([]);
   const [categories, setCategories] = useState([]);
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState(null);
-  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', stock: '' });
+  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+  const [adjustProduct, setAdjustProduct] = useState(null);
+  const [adjustment, setAdjustment] = useState({ tipo: 'ajuste_entrada', cantidad: '', nota: '' });
+  const [savingAdjustment, setSavingAdjustment] = useState(false);
   const [imgFile, setImgFile] = useState(null);
   const [preview, setPreview] = useState(null);
   const fileRef = useRef(null);
@@ -31,7 +36,7 @@ export default function Productos() {
 
   const openNew = () => {
     setEditId(null);
-    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', stock: '' });
+    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
     setImgFile(null);
     setPreview(null);
     setModalOpen(true);
@@ -43,7 +48,9 @@ export default function Productos() {
       nombre: p.nombre,
       categoria_id: p.categoria_id || '',
       precio: p.precio,
-      stock: p.stock,
+      unidad_compra: p.unidad_compra || '',
+      unidades_por_presentacion: p.unidades_por_presentacion || '',
+      unidad_venta: p.unidad_venta || '',
     });
     setImgFile(null);
     setPreview(p.imagen_url || null);
@@ -58,32 +65,41 @@ export default function Productos() {
   };
 
   const save = async () => {
-    const { nombre, categoria_id, precio, stock } = form;
-    if (!nombre.trim() || precio === '' || stock === '') {
+    const { nombre, categoria_id, precio, unidad_compra, unidades_por_presentacion, unidad_venta } = form;
+    if (!nombre.trim() || precio === '') {
       showToast('Completa todos los campos', 'error');
+      return;
+    }
+    if (unidades_por_presentacion !== '' && (!Number.isInteger(Number(unidades_por_presentacion)) || Number(unidades_por_presentacion) <= 0)) {
+      showToast('Las unidades por presentación deben ser un entero positivo', 'error');
       return;
     }
     try {
       const body = {
         nombre: nombre.trim(),
-        categoria_id: parseInt(categoria_id),
+        categoria_id: categoria_id ? parseInt(categoria_id) : null,
         precio: parseFloat(precio),
-        stock: parseInt(stock),
+        unidad_compra: unidad_compra.trim() || null,
+        unidades_por_presentacion: unidades_por_presentacion ? parseInt(unidades_por_presentacion) : null,
+        unidad_venta: unidad_venta.trim() || null,
       };
 
       if (editId) {
         let imagen_url;
         if (imgFile) imagen_url = await uploadImage(imgFile, `${editId}.${imgFile.name.split('.').pop()}`);
-        await supabase
+        const { error } = await supabase
           .from('productos')
           .update({ ...body, ...(imagen_url ? { imagen_url } : {}) })
           .eq('id', editId);
+        if (error) throw error;
         showToast('Producto actualizado', 'success');
       } else {
-        const { data } = await supabase.from('productos').insert(body).select().single();
+        const { data, error } = await supabase.from('productos').insert(body).select().single();
+        if (error) throw error;
         if (imgFile && data) {
           const url = await uploadImage(imgFile, `${data.id}.${imgFile.name.split('.').pop()}`);
-          await supabase.from('productos').update({ imagen_url: url }).eq('id', data.id);
+          const { error: imageError } = await supabase.from('productos').update({ imagen_url: url }).eq('id', data.id);
+          if (imageError) throw imageError;
         }
         showToast('Producto agregado', 'success');
       }
@@ -94,9 +110,40 @@ export default function Productos() {
     }
   };
 
+  const openStockAdjustment = (product) => {
+    setAdjustProduct(product);
+    setAdjustment({ tipo: 'ajuste_entrada', cantidad: '', nota: '' });
+  };
+
+  const saveStockAdjustment = async () => {
+    const cantidad = Number(adjustment.cantidad);
+    if (!adjustProduct || !Number.isInteger(cantidad) || cantidad <= 0 || !adjustment.nota.trim()) {
+      showToast('Ingresa una cantidad entera positiva y el motivo del ajuste', 'error');
+      return;
+    }
+    setSavingAdjustment(true);
+    try {
+      const { error } = await supabase.rpc('rpc_ajustar_stock', {
+        p_producto_id: adjustProduct.id,
+        p_tipo: adjustment.tipo,
+        p_cantidad: cantidad,
+        p_nota: adjustment.nota.trim(),
+      });
+      if (error) throw error;
+      showToast('Stock ajustado y movimiento registrado', 'success');
+      setAdjustProduct(null);
+      await load();
+    } catch (error) {
+      showToast(error.message || 'Error ajustando stock', 'error');
+    } finally {
+      setSavingAdjustment(false);
+    }
+  };
+
   const remove = async (id) => {
     if (!confirm('¿Eliminar este producto?')) return;
-    await supabase.from('productos').update({ activo: false }).eq('id', id);
+    const { error } = await supabase.from('productos').update({ activo: false }).eq('id', id);
+    if (error) { showToast(error.message || 'Error eliminando producto', 'error'); return; }
     showToast('Producto eliminado', 'success');
     load();
   };
@@ -117,7 +164,7 @@ export default function Productos() {
 
   return (
     <>
-      <Btn onClick={openNew} className="mb-3 mt-0">+ Agregar producto</Btn>
+      {isAdmin && <Btn onClick={openNew} className="mb-3 mt-0">+ Agregar producto</Btn>}
 
       <Card>
         {products.length === 0 ? (
@@ -145,10 +192,11 @@ export default function Productos() {
                     <div className="text-[11px] font-bold text-muted">Stock: {p.stock}</div>
                     <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)}</div>
                   </div>
-                  <div className="flex gap-1">
+                  {isAdmin && <div className="flex gap-1">
+                    <button onClick={() => openStockAdjustment(p)} className="rounded-lg bg-bodega/10 px-2 py-1 text-xs" title="Ajustar stock">📊</button>
                     <button onClick={() => openEdit(p)} className="rounded-lg bg-cream px-2 py-1 text-sm">✏️</button>
                     <button onClick={() => remove(p.id)} className="rounded-lg bg-red/10 px-2 py-1 text-sm">🗑️</button>
-                  </div>
+                  </div>}
                 </div>
               ))}
             </div>
@@ -180,9 +228,24 @@ export default function Productos() {
           ))}
         </Select>
         <Input label="Precio de venta (S/)" type="number" step="0.10" min="0" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} />
-        <Input label="Stock (unidades)" type="number" min="0" value={form.stock} onChange={(e) => setForm({ ...form, stock: e.target.value })} />
+        <p className="mb-2 text-[11px] font-bold text-muted">El stock se inicia en cero. Registra entradas desde Compras o mediante un ajuste de inventario.</p>
+        <Input label="Unidad de compra (ej. caja)" value={form.unidad_compra} onChange={(e) => setForm({ ...form, unidad_compra: e.target.value })} placeholder="Caja, paquete, fardo…" />
+        <Input label="Unidades por presentación" type="number" min="1" step="1" value={form.unidades_por_presentacion} onChange={(e) => setForm({ ...form, unidades_por_presentacion: e.target.value })} placeholder="Ej. 12" />
+        <Input label="Unidad de venta (ej. botella)" value={form.unidad_venta} onChange={(e) => setForm({ ...form, unidad_venta: e.target.value })} placeholder="Unidad, botella, bolsa…" />
         <Btn onClick={save}>Guardar</Btn>
         <Btn variant="ghost" onClick={() => setModalOpen(false)}>Cancelar</Btn>
+      </CenterModal>
+
+      <CenterModal open={!!adjustProduct} onClose={() => setAdjustProduct(null)} title="Ajustar inventario">
+        {adjustProduct && <p className="mb-3 rounded-xl bg-cream p-3 text-sm font-extrabold">{adjustProduct.nombre} · Stock actual: {adjustProduct.stock}</p>}
+        <Select label="Tipo de movimiento" value={adjustment.tipo} onChange={(e) => setAdjustment({ ...adjustment, tipo: e.target.value })}>
+          <option value="ajuste_entrada">Entrada de inventario</option>
+          <option value="ajuste_salida">Salida / merma</option>
+        </Select>
+        <Input label="Cantidad de unidades" type="number" min="1" step="1" value={adjustment.cantidad} onChange={(e) => setAdjustment({ ...adjustment, cantidad: e.target.value })} />
+        <Input label="Motivo obligatorio" value={adjustment.nota} onChange={(e) => setAdjustment({ ...adjustment, nota: e.target.value })} placeholder="Conteo físico, merma, corrección…" />
+        <Btn disabled={savingAdjustment} onClick={saveStockAdjustment}>{savingAdjustment ? 'Guardando…' : 'Registrar movimiento'}</Btn>
+        <Btn variant="ghost" onClick={() => setAdjustProduct(null)}>Cancelar</Btn>
       </CenterModal>
     </>
   );
