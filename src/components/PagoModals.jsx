@@ -6,6 +6,22 @@ import { supabase, uploadImage, formatMoney } from '../lib/supabase';
 import { BottomSheet, StepIndicator, Btn, Input, AiBadge } from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
 
+function toDatetimeLocal(v) {
+  if (!v) return '';
+  const s = String(v).trim();
+  const iso = s.match(/^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})/);
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}T${iso[4]}:${iso[5]}`;
+  const dmy = s.match(/^(\d{2})\/(\d{2})\/(\d{4})(?:\s+(\d{2}):(\d{2}))?/);
+  if (dmy) return `${dmy[3]}-${dmy[2]}-${dmy[1]}T${dmy[4] || '00'}:${dmy[5] || '00'}`;
+  return '';
+}
+
+function nowDatetimeLocal() {
+  const d = new Date();
+  const p = (n) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
 // ── PAGO YAPE/PLIN ──────────────────────────────────────────
 export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   const { registerSale } = useProducts();
@@ -35,13 +51,22 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
     if (!photo) return;
     setStep(2); setExtracting(true);
     const prompt = `Extrae datos de este voucher Yape o Plin peruano. Monto esperado: ${formatMoney(total)}.
-Responde SOLO JSON sin backticks:
-{"monto":"","numero_operacion":"","fecha_hora":"","nombre_pagador":"","monto_coincide":true,"confianza":{"monto":"alta","operacion":"alta","fecha":"alta"}}`;
+      Reglas:
+      - fecha_hora: la fecha y hora impresas en el voucher, en formato YYYY-MM-DD HH:mm. Si no hay una fecha legible, usa la fecha de hoy.
+      - numero_operacion: el código de operación tal como aparece.
+      Responde SOLO JSON sin backticks:
+      {"monto":"","numero_operacion":"","fecha_hora":"","nombre_pagador":"","confianza":{"monto":"alta","operacion":"alta","fecha":"alta"}}`;
     try {
       const raw = await callClaude(prompt, photo.base64, photo.mime);
       const data = parseClaudeJson(raw);
-      setFields({ monto: data.monto || '', operacion: data.numero_operacion || '', fecha: data.fecha_hora || '', pagador: data.nombre_pagador || '' });
-      setBadges(data.confianza || {});
+      const fecha = toDatetimeLocal(data.fecha_hora);
+      setFields({
+        monto: data.monto || '',
+        operacion: data.numero_operacion || '',
+        fecha,
+        pagador: data.nombre_pagador || '',
+      });
+      setBadges({ ...(data.confianza || {}), fecha: fecha ? (data.confianza?.fecha || 'media') : 'baja' });
     } catch {
       setFields((f) => ({ ...f, monto: total.toFixed(2) }));
       showToast('No se pudo leer el voucher, verifica manualmente', 'error');
@@ -54,7 +79,13 @@ Responde SOLO JSON sin backticks:
     try {
       let voucherUrl = null;
       if (photo?.file) voucherUrl = await uploadImage(photo.file, `voucher_${Date.now()}.jpg`, 'vouchers').catch(() => null);
-      await registerSale({ monto_yape: parseFloat(fields.monto) || total, numero_operacion: fields.operacion.trim(), fecha_hora: fields.fecha.trim(), nombre_pagador: fields.pagador.trim(), voucher_url: voucherUrl });
+      await registerSale({
+        monto_yape: parseFloat(fields.monto) || total,
+        numero_operacion: fields.operacion.trim(),
+        fecha_hora: fields.fecha ? fields.fecha.replace('T', ' ') : null,
+        nombre_pagador: fields.pagador.trim(),
+        voucher_url: voucherUrl,
+      });
       setReceipt(fields); setStep(3);
       showToast('Pago confirmado', 'success');
     } catch (err) { showToast(err.message || 'Error registrando venta', 'error'); } finally { setSaving(false); }
@@ -84,7 +115,11 @@ Responde SOLO JSON sin backticks:
           <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPhoto} />
           <input ref={galleryRef} type="file" accept="image/*" className="hidden" onChange={onPhoto} />
           <Btn disabled={!photo} onClick={extract}>🤖 Leer voucher con IA</Btn>
-          <Btn variant="ghost" onClick={() => { setPhoto(null); setStep(2); setExtracting(false); }}>
+          <Btn variant="ghost" onClick={() => {
+            setPhoto(null);
+            setFields((f) => ({ ...f, fecha: f.fecha || nowDatetimeLocal() }));
+            setStep(2); setExtracting(false);
+          }}>
             Registrar sin foto (escribir datos)
           </Btn>
           <Btn variant="ghost" onClick={handleClose}>Cancelar</Btn>
@@ -97,7 +132,7 @@ Responde SOLO JSON sin backticks:
           <>
             <Input label="Monto pagado (S/)" badge={<AiBadge level={badges.monto} />} type="number" step="0.01" value={fields.monto} onChange={(e) => setFields({ ...fields, monto: e.target.value })} />
             <Input label="N° de operación" badge={<AiBadge level={badges.operacion} />} value={fields.operacion} onChange={(e) => setFields({ ...fields, operacion: e.target.value })} />
-            <Input label="Fecha y hora" badge={<AiBadge level={badges.fecha} />} value={fields.fecha} onChange={(e) => setFields({ ...fields, fecha: e.target.value })} />
+            <Input label="Fecha y hora del pago" type="datetime-local" badge={<AiBadge level={badges.fecha} />} value={fields.fecha} onChange={(e) => setFields({ ...fields, fecha: e.target.value })} />
             <Input label="Nombre del pagador" value={fields.pagador} onChange={(e) => setFields({ ...fields, pagador: e.target.value })} />
             <Btn disabled={saving} onClick={confirm}>{saving ? 'Guardando...' : '✅ Confirmar pago'}</Btn>
             <Btn variant="ghost" onClick={() => setStep(1)}>← Retomar foto</Btn>
@@ -110,7 +145,7 @@ Responde SOLO JSON sin backticks:
             <div className="text-4xl">✅</div>
             <div className="mt-2 text-lg font-extrabold">¡Pago confirmado!</div>
             <div className="mt-4 space-y-2 text-left text-sm">
-              {[['N° Operación', receipt.operacion], ['Fecha / Hora', receipt.fecha || '—'], ['Pagador', receipt.pagador || '—'], ['Monto', formatMoney(receipt.monto)], ['Total venta', formatMoney(total)]].map(([l, v]) => (
+              {[['N° Operación', receipt.operacion], ['Fecha del pago', receipt.fecha ? receipt.fecha.replace('T', ' ') : '—'], ['Pagador', receipt.pagador || '—'], ['Monto', formatMoney(receipt.monto)], ['Total venta', formatMoney(total)]].map(([l, v]) => (
                 <div key={l} className="flex justify-between gap-2"><span className="font-bold text-muted">{l}</span><span className="font-extrabold">{v}</span></div>
               ))}
             </div>

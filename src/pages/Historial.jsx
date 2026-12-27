@@ -163,7 +163,7 @@ export default function Historial() {
                   </div>
                 )}
                 <div className="mt-1 flex flex-wrap items-center gap-2 text-[10px] font-bold text-muted">
-                  <span>{formatDateTime(v.created_at)}</span>
+                  <span>{v.fecha_hora ? v.fecha_hora : formatDateTime(v.created_at)}</span>
                   <span className={`rounded-full px-2 py-0.5 font-extrabold ${
                     v.metodo_pago === 'plin'  ? 'bg-bodega/10 text-bodega' :
                     v.metodo_pago === 'fiado' ? 'bg-red/10 text-red' :

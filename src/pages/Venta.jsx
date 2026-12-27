@@ -76,7 +76,22 @@ export default function Venta() {
   if (loading && !products.length) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
 
   const topProducts = (topSellerIds || []).map((id) => products.find((p) => p.id === id)).filter(Boolean);
+  const [busqueda, setBusqueda] = useState('');
+
+  const termino = busqueda.trim().toLowerCase();
+  const coincide = (p) =>
+    !termino ||
+    p.nombre.toLowerCase().includes(termino) ||
+    (p.categorias?.nombre || '').toLowerCase().includes(termino);
+
+  const productosFiltrados = products.filter(coincide);
+
   const groups = {};
+  productosFiltrados.forEach((p) => {
+    const key = p.categorias?.nombre || 'Sin categoría';
+    if (!groups[key]) groups[key] = { emoji: p.categorias?.emoji || '📦', items: [] };
+    groups[key].items.push(p);
+  });
   products.forEach((p) => {
     const key = p.categorias?.nombre || 'Sin categoría';
     if (!groups[key]) groups[key] = { emoji: p.categorias?.emoji || '📦', items: [] };
@@ -88,8 +103,24 @@ export default function Venta() {
       {/* ── PRODUCTOS ── */}
       <div className={cartItems.length > 0 ? 'pb-44' : ''}>
 
+        {/* Busqueda */}
+        <div className="sticky top-[110px] z-20 -mx-4 mb-4 bg-cream/95 px-4 py-2 backdrop-blur">
+          <div className="relative">
+            <input
+              type="search"
+              value={busqueda}
+              onChange={(e) => setBusqueda(e.target.value)}
+              placeholder="Buscar producto o categoría..."
+              className="w-full rounded-xl bg-white px-4 py-3 pr-10 text-sm font-bold shadow-sm outline-none focus:ring-2 focus:ring-bodega"
+            />
+            {busqueda && (
+              <button type="button" onClick={() => setBusqueda('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-muted">✕</button>
+            )}
+          </div>
+        </div>
+
         {/* Más vendidos */}
-        {topProducts.length > 0 && (
+        {!termino && topProducts.length > 0 && (
           <div className="mb-4">
             <p className="mb-2 text-xs font-extrabold uppercase text-muted">⭐ Más vendidos</p>
             <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1">
@@ -108,19 +139,21 @@ export default function Venta() {
             <div className="text-4xl">📦</div>
             <p className="mt-2 text-sm font-bold text-muted">Sin productos</p>
           </div>
+        ) : productosFiltrados.length === 0 ? (
+          <div className="py-16 text-center">
+            <div className="text-4xl">🔎</div>
+            <p className="mt-2 text-sm font-bold text-muted">Ningún producto coincide con "{busqueda}"</p>
+          </div>
         ) : (
           Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).map(([name, group]) => (
             <div key={name} className="mb-5">
               <p className="mb-2 text-xs font-extrabold uppercase text-muted">{group.emoji} {name}</p>
               <div className="grid grid-cols-2 gap-3">
-                {group.items.map((p) => (
-                  <ProductCard key={p.id} p={p} qty={cart[p.id] || 0} onAdd={handleAdd} />
-                ))}
+                {group.items.map((p) => <ProductCard key={p.id} p={p} qty={cart[p.id] || 0} onAdd={handleAdd} />)}
               </div>
             </div>
           ))
         )}
-      </div>
 
       {/* ── CARRITO STICKY BOTTOM ── */}
       {cartItems.length > 0 && (
