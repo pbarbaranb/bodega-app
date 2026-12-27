@@ -130,7 +130,7 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
   const [selBill, setSelBill] = useState(null);
   const [saving, setSaving] = useState(false);
 
-  const BILLETES = [500, 200, 100, 50, 20, 10, 5, 2, 1];
+  const BILLETES = [200, 100, 50, 20, 10, 5, 2, 1];
   const shown = BILLETES.filter((b) => b >= total).slice(0, 8);
   const rec = parseFloat(recibido) || 0;
   const vuelto = Math.round((rec - total) * 100) / 100;
