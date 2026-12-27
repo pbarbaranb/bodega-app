@@ -17,13 +17,16 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   const [badges, setBadges] = useState({});
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState(null);
-  const fileRef = useRef(null);
+  const cameraRef = useRef(null);
+  const galleryRef = useRef(null);
 
   const reset = () => { setStep(1); setPhoto(null); setFields({ monto: '', operacion: '', fecha: '', pagador: '' }); setBadges({}); setReceipt(null); };
   const handleClose = () => { reset(); onClose(); };
 
   const onPhoto = async (e) => {
-    const file = e.target.files?.[0]; if (!file) return;
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
     const d = await fileToBase64(file);
     setPhoto({ ...d, file });
   };
@@ -67,13 +70,23 @@ Responde SOLO JSON sin backticks:
       {step === 1 && (
         <>
           <p className="mb-3 text-xs font-bold text-muted">Paso 1: Toma foto del voucher</p>
-          <button type="button" onClick={() => fileRef.current?.click()} className={`mb-3 w-full overflow-hidden rounded-2xl border-2 border-dashed ${photo ? 'border-bodega' : 'border-black/10'}`}>
-            {photo ? <img src={photo.dataUrl} alt="Voucher" className="max-h-52 w-full object-cover" /> : (
-              <div className="py-10 text-center"><div className="text-4xl">📸</div><div className="mt-2 text-sm font-bold">Toca para tomar foto</div></div>
-            )}
-          </button>
-          <input ref={fileRef} type="file" accept="image/*" className="hidden" onChange={onPhoto} />
+          {photo && (
+            <img src={photo.dataUrl} alt="Voucher" className="mb-3 max-h-52 w-full rounded-2xl object-cover" />
+          )}
+          <div className="mb-3 grid grid-cols-2 gap-2">
+            <button type="button" onClick={() => cameraRef.current?.click()} className="rounded-xl bg-bodega py-3 text-xs font-extrabold text-white">
+              📷 Tomar foto
+            </button>
+            <button type="button" onClick={() => galleryRef.current?.click()} className="rounded-xl bg-cream py-3 text-xs font-extrabold text-ink">
+              🖼️ Elegir de galería
+            </button>
+          </div>
+          <input ref={cameraRef} type="file" accept="image/*" capture="environment" className="hidden" onChange={onPhoto} />
+          <input ref={galleryRef} type="file" accept="image/*" className="hidden" onChange={onPhoto} />
           <Btn disabled={!photo} onClick={extract}>🤖 Leer voucher con IA</Btn>
+          <Btn variant="ghost" onClick={() => { setPhoto(null); setStep(2); setExtracting(false); }}>
+            Registrar sin foto (escribir datos)
+          </Btn>
           <Btn variant="ghost" onClick={handleClose}>Cancelar</Btn>
         </>
       )}
@@ -121,7 +134,7 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
   const shown = BILLETES.filter((b) => b >= total).slice(0, 8);
   const rec = parseFloat(recibido) || 0;
   const vuelto = Math.round((rec - total) * 100) / 100;
-  const canConfirm = rec >= total;
+  const canConfirm = Math.round(rec * 100) >= Math.round(total * 100);
 
   const handleClose = () => { setRecibido(''); setSelBill(null); onClose(); };
 
@@ -141,6 +154,15 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
         <div className="text-xs font-bold text-muted">Total a cobrar</div>
         <div className="font-mono text-3xl font-bold text-bodega">{formatMoney(total)}</div>
       </div>
+      <button
+        type="button"
+        onClick={() => { setRecibido((Math.round(total * 100) / 100).toFixed(2)); setSelBill(null); }}
+        className={`mb-3 w-full rounded-xl py-3 text-sm font-extrabold ${
+          rec > 0 && Math.round(rec * 100) === Math.round(total * 100) ? 'bg-bodega text-white' : 'bg-bodega/10 text-bodega'
+        }`}
+      >
+        Monto exacto · {formatMoney(total)}
+      </button>
       <p className="mb-2 text-xs font-extrabold text-muted">Selecciona el billete recibido</p>
       <div className="mb-3 grid grid-cols-4 gap-2">
         {shown.map((b) => (
