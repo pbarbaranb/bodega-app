@@ -13,7 +13,7 @@ export default function Productos() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState(null);
-  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
   const [adjustProduct, setAdjustProduct] = useState(null);
   const [adjustment, setAdjustment] = useState({ tipo: 'ajuste_entrada', cantidad: '', nota: '' });
   const [savingAdjustment, setSavingAdjustment] = useState(false);
@@ -36,7 +36,15 @@ export default function Productos() {
 
   const openNew = () => {
     setEditId(null);
-    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+    setImgFile(null);
+    setPreview(null);
+    setModalOpen(true);
+  };
+
+  const openChicleSetup = () => {
+    setEditId(null);
+    setForm({ nombre: 'Chicle', categoria_id: categories.find((c) => /dulce|golos/i.test(c.nombre))?.id || categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: 'chicle' });
     setImgFile(null);
     setPreview(null);
     setModalOpen(true);
@@ -48,6 +56,7 @@ export default function Productos() {
       nombre: p.nombre,
       categoria_id: p.categoria_id || '',
       precio: p.precio,
+      precio_paquete: p.precio_paquete ?? '',
       unidad_compra: p.unidad_compra || '',
       unidades_por_presentacion: p.unidades_por_presentacion || '',
       unidad_venta: p.unidad_venta || '',
@@ -65,7 +74,7 @@ export default function Productos() {
   };
 
   const save = async () => {
-    const { nombre, categoria_id, precio, unidad_compra, unidades_por_presentacion, unidad_venta } = form;
+    const { nombre, categoria_id, precio, precio_paquete, unidad_compra, unidades_por_presentacion, unidad_venta } = form;
     if (!nombre.trim() || precio === '') {
       showToast('Completa todos los campos', 'error');
       return;
@@ -74,11 +83,16 @@ export default function Productos() {
       showToast('Las unidades por presentación deben ser un entero positivo', 'error');
       return;
     }
+    if (precio_paquete !== '' && (!Number.isFinite(Number(precio_paquete)) || Number(precio_paquete) < 0)) {
+      showToast('El precio por paquete debe ser un monto válido', 'error');
+      return;
+    }
     try {
       const body = {
         nombre: nombre.trim(),
         categoria_id: categoria_id ? parseInt(categoria_id) : null,
         precio: parseFloat(precio),
+        precio_paquete: precio_paquete === '' ? null : parseFloat(precio_paquete),
         unidad_compra: unidad_compra.trim() || null,
         unidades_por_presentacion: unidades_por_presentacion ? parseInt(unidades_por_presentacion) : null,
         unidad_venta: unidad_venta.trim() || null,
@@ -164,7 +178,7 @@ export default function Productos() {
 
   return (
     <>
-      {isAdmin && <Btn onClick={openNew} className="mb-3 mt-0">+ Agregar producto</Btn>}
+      {isAdmin && <div className="mb-3 flex gap-2"><Btn onClick={openNew} className="mt-0 flex-1">+ Agregar producto</Btn>{!products.some((p) => p.nombre.trim().toLowerCase() === 'chicle') && <Btn variant="ghost" onClick={openChicleSetup} className="mt-0 flex-1">🍬 Configurar chicle</Btn>}</div>}
 
       <Card>
         {products.length === 0 ? (
@@ -191,6 +205,7 @@ export default function Productos() {
                     <div className="truncate text-sm font-extrabold">{p.nombre}</div>
                     <div className="text-[11px] font-bold text-muted">Stock: {p.stock}</div>
                     <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)}</div>
+                    {p.precio_paquete != null && <div className="text-[10px] font-bold text-bodega">Paquete: {formatMoney(p.precio_paquete)}</div>}
                   </div>
                   {isAdmin && <div className="flex gap-1">
                     <button onClick={() => openStockAdjustment(p)} className="rounded-lg bg-bodega/10 px-2 py-1 text-xs" title="Ajustar stock">📊</button>
@@ -228,6 +243,7 @@ export default function Productos() {
           ))}
         </Select>
         <Input label="Precio de venta (S/)" type="number" step="0.10" min="0" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} />
+        <Input label="Precio de venta por paquete (opcional)" type="number" step="0.10" min="0" value={form.precio_paquete} onChange={(e) => setForm({ ...form, precio_paquete: e.target.value })} placeholder="Solo si también vendes por paquete" />
         <p className="mb-2 text-[11px] font-bold text-muted">El stock se inicia en cero. Registra entradas desde Compras o mediante un ajuste de inventario.</p>
         <Input label="Unidad de compra (ej. caja)" value={form.unidad_compra} onChange={(e) => setForm({ ...form, unidad_compra: e.target.value })} placeholder="Caja, paquete, fardo…" />
         <Input label="Unidades por presentación" type="number" min="1" step="1" value={form.unidades_por_presentacion} onChange={(e) => setForm({ ...form, unidades_por_presentacion: e.target.value })} placeholder="Ej. 12" />
