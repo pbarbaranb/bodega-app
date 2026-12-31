@@ -159,10 +159,11 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
 
 // ── PAGO EFECTIVO ────────────────────────────────────────────
 export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
-  const { registerSale } = useProducts();
+  const { registerSale, products } = useProducts();
   const { showToast } = useToast();
   const [recibido, setRecibido] = useState('');
   const [selBill, setSelBill] = useState(null);
+  const [chicleQty, setChicleQty] = useState('');
   const [saving, setSaving] = useState(false);
 
   const BILLETES = [200, 100, 50, 20, 10, 5, 2, 1];
@@ -170,15 +171,26 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
   const rec = parseFloat(recibido) || 0;
   const vuelto = Math.round((rec - total) * 100) / 100;
   const canConfirm = Math.round(rec * 100) >= Math.round(total * 100);
+  const chicleProduct = products.find((p) => p.nombre.trim().toLowerCase() === 'chicle');
+  const chicleCount = Number(chicleQty) || 0;
+  const chicleImporte = chicleProduct ? Math.round(chicleCount * Number(chicleProduct.precio) * 100) / 100 : 0;
+  const chicleValid = !chicleQty || (Number.isInteger(chicleCount) && chicleCount > 0 && Number(chicleProduct?.precio) > 0 && chicleCount <= (chicleProduct?.stock || 0) && chicleImporte <= Math.max(0, vuelto));
 
-  const handleClose = () => { setRecibido(''); setSelBill(null); onClose(); };
+  const handleClose = () => { setRecibido(''); setSelBill(null); setChicleQty(''); onClose(); };
 
   const confirm = async () => {
-    if (!canConfirm) return;
+    if (!canConfirm || !chicleValid) return;
     setSaving(true);
     try {
-      await registerSale({ monto_recibido: rec, vuelto: Math.max(0, vuelto) });
-      showToast(`✅ Cobrado. ${vuelto > 0 ? `Vuelto: ${formatMoney(vuelto)}` : 'Pago exacto'}`, 'success');
+      await registerSale({
+        monto_recibido: rec,
+        vuelto: Math.max(0, vuelto),
+        vuelto_chicle_producto_id: chicleQty ? chicleProduct?.id : null,
+        vuelto_chicle_cantidad: chicleQty ? chicleCount : 0,
+        vuelto_chicle_importe: chicleImporte,
+      });
+      const vueltoEfectivo = Math.max(0, vuelto - chicleImporte);
+      showToast(`✅ Cobrado. ${vuelto > 0 ? `Vuelto: ${formatMoney(vueltoEfectivo)} en efectivo${chicleQty ? ` y ${chicleCount} chicle(s)` : ''}` : 'Pago exacto'}`, 'success');
       onSuccess?.(); handleClose();
     } catch (err) { showToast(err.message || 'Error registrando venta', 'error'); } finally { setSaving(false); }
   };
@@ -214,8 +226,21 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
           <div className="font-mono text-3xl font-bold text-yellow">{formatMoney(vuelto)}</div>
         </div>
       )}
+      {canConfirm && vuelto >= 0.01 && (chicleProduct ? (
+        <div className="mb-3 rounded-xl bg-cream p-3">
+          <label className="flex items-center gap-2 text-sm font-extrabold">
+            <input type="checkbox" checked={Boolean(chicleQty)} onChange={(e) => setChicleQty(e.target.checked ? '1' : '')} />
+            🍬 Dar parte del vuelto en chicles
+          </label>
+          {chicleQty && <>
+            <Input label={`Cantidad (stock: ${chicleProduct.stock})`} type="number" min="1" step="1" value={chicleQty} onChange={(e) => setChicleQty(e.target.value)} />
+            <p className="text-xs font-bold text-muted">{formatMoney(chicleImporte)} en chicles · {formatMoney(Math.max(0, vuelto - chicleImporte))} en efectivo</p>
+          </>}
+        </div>
+      ) : <p className="mb-3 rounded-xl bg-yellow/15 p-3 text-xs font-bold">Para dar vuelto en chicles, crea el producto “Chicle”, define su precio por unidad y registra existencias en Productos.</p>)}
+      {canConfirm && !chicleValid && <p className="mb-3 text-center text-sm font-bold text-red">⚠️ Verifica cantidad, stock y monto del vuelto en chicles</p>}
       {rec > 0 && !canConfirm && <p className="mb-3 text-center text-sm font-bold text-red">⚠️ El monto es menor al total</p>}
-      <Btn disabled={!canConfirm || saving} onClick={confirm}>{saving ? 'Guardando...' : '✅ Confirmar cobro'}</Btn>
+      <Btn disabled={!canConfirm || !chicleValid || saving} onClick={confirm}>{saving ? 'Guardando...' : '✅ Confirmar cobro'}</Btn>
       <Btn variant="ghost" onClick={handleClose}>Cancelar</Btn>
     </BottomSheet>
   );

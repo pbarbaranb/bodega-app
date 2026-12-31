@@ -12,7 +12,7 @@ export default function Finanzas() {
     try {
     const [costos, ventas, fiados, pagosFiado, productos] = await Promise.all([
       fetchAllRows(() => supabase.from('costos').select('costo_total').order('id')),
-      fetchAllRows(() => supabase.from('ventas').select('id, total, metodo_pago, estado, created_at, venta_items(producto_id, cantidad, precio_unitario, costo_unitario)').order('id')),
+      fetchAllRows(() => supabase.from('ventas').select('id, total, metodo_pago, estado, created_at, venta_items(producto_id, cantidad, precio_unitario, costo_unitario, cantidad_paquetes, unidades_por_paquete, precio_paquete)').order('id')),
       fetchAllRows(() => supabase.from('ventas').select('id, total').eq('metodo_pago', 'fiado').order('id')),
       fetchAllRows(() => supabase.from('fiado_pagos').select('id, monto').order('id')),
       fetchAllRows(() => supabase.from('productos').select('id, nombre, precio, stock, costo_promedio').eq('activo', true).order('id')),
@@ -44,8 +44,12 @@ export default function Finanzas() {
           return;
         }
         const costoLinea = parseFloat(item.costo_unitario) * item.cantidad;
+        const unidadesPaquete = parseInt(item.unidades_por_paquete || 0);
+        const paquetes = parseInt(item.cantidad_paquetes || 0);
+        const unidadesSueltas = Math.max(0, item.cantidad - paquetes * unidadesPaquete);
+        const ingresoLinea = parseFloat(item.precio_unitario || 0) * unidadesSueltas + parseFloat(item.precio_paquete || 0) * paquetes;
         costoVendido += costoLinea;
-        gananciaReal += (parseFloat(item.precio_unitario) - parseFloat(item.costo_unitario)) * item.cantidad;
+        gananciaReal += ingresoLinea - costoLinea;
       });
     });
 

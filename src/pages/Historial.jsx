@@ -38,7 +38,7 @@ export default function Historial() {
 
     let q = supabase
       .from('ventas')
-      .select('*, venta_items(nombre_producto, cantidad, precio_unitario), usuarios(nombre), clientes(nombre)')
+      .select('*, venta_items(nombre_producto, cantidad, precio_unitario, cantidad_paquetes, unidades_por_paquete, precio_paquete), usuarios(nombre), clientes(nombre)')
       .order('created_at', { ascending: false })
       .limit(200);
 
@@ -147,7 +147,7 @@ export default function Historial() {
           </div>
         ) : (
           sales.map((v) => {
-            const items = (v.venta_items || []).map((i) => `${i.cantidad}x ${i.nombre_producto}`).join(', ');
+            const items = (v.venta_items || []).map((i) => i.cantidad_paquetes ? `${i.cantidad_paquetes} paq + ${Math.max(0, i.cantidad - i.cantidad_paquetes * (i.unidades_por_paquete || 0))} uds ${i.nombre_producto}` : `${i.cantidad}x ${i.nombre_producto}`).join(', ');
             const isFiado = v.metodo_pago === 'fiado';
             return (
               <div key={v.id} className="border-b border-black/5 py-3 last:border-0">

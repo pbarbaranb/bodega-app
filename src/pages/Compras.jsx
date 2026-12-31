@@ -34,7 +34,7 @@ export default function Compras() {
 
   function today() { return getPeruDate(); }
   function newItem(defaultCatId = '') {
-    return { nombre: '', categoria_id: defaultCatId, paquetes: '1', unidades_por_paquete: '1', costo_total: '', precio_venta: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
+    return { nombre: '', categoria_id: defaultCatId, paquetes: '1', unidades_sueltas: '0', unidades_por_paquete: '1', costo_total: '', precio_venta: '', precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
   }
 
   const load = async () => {
@@ -42,7 +42,7 @@ export default function Compras() {
     const [{ data: comp }, { data: cats }, { data: prods }] = await Promise.all([
       supabase.from('compras').select('*').order('created_at', { ascending: false }),
       supabase.from('categorias').select('*').order('nombre'),
-      supabase.from('productos').select('id, nombre, precio, stock, categoria_id, unidad_compra, unidades_por_presentacion, unidad_venta').eq('activo', true).order('nombre'),
+      supabase.from('productos').select('id, nombre, precio, precio_paquete, stock, categoria_id, unidad_compra, unidades_por_presentacion, unidad_venta').eq('activo', true).order('nombre'),
     ]);
     setCompras(comp || []);
     setCategories(cats || []);
@@ -75,9 +75,9 @@ export default function Compras() {
     const defaultCatId = categories[0]?.id || '';
     const prompt = `Analiza este ticket de compra de bodega/tienda peruana.
 Extrae: nombre del proveedor, fecha de compra (formato YYYY-MM-DD) y lista de productos.
-Para cada producto extrae: nombre, cantidad de paquetes comprados, unidades por paquete, costo total pagado.
+Para cada producto extrae: nombre, cantidad de paquetes, unidades por paquete, unidades sueltas compradas y costo total pagado. Si se compró solo por unidades, paquetes puede ser 0.
 Responde SOLO JSON sin backticks:
-{"proveedor":"","fecha_compra":"","items":[{"nombre":"","paquetes":1,"unidades_por_paquete":1,"costo_total":0}]}`;
+{"proveedor":"","fecha_compra":"","items":[{"nombre":"","paquetes":1,"unidades_por_paquete":1,"unidades_sueltas":0,"costo_total":0}]}`;
     try {
       const raw  = await callClaude(prompt, scanPhoto.base64, scanPhoto.mime);
       const data = parseClaudeJson(raw);
@@ -90,7 +90,7 @@ Responde SOLO JSON sin backticks:
           const ct   = parseFloat(i.costo_total) || 0;
           const cu   = ct / (paq * upaq);
           const pvSug = Math.ceil(cu * 1.4 * 10) / 10;
-          return { nombre: i.nombre || '', categoria_id: defaultCatId, paquetes: String(paq), unidades_por_paquete: String(upaq), costo_total: String(ct), precio_venta: pvSug.toFixed(2), unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
+          return { nombre: i.nombre || '', categoria_id: defaultCatId, paquetes: String(paq), unidades_sueltas: String(parseInt(i.unidades_sueltas) || 0), unidades_por_paquete: String(upaq), costo_total: String(ct), precio_venta: pvSug.toFixed(2), precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
         }),
       });
       setScanStep(3);
@@ -121,7 +121,9 @@ Responde SOLO JSON sin backticks:
     const validos = itemsVinculados.filter((i) => (i.nombre?.trim() || i.producto_id) && parseFloat(i.costo_total) > 0);
     if (!proveedor.trim() || !validos.length) { showToast('Completa proveedor y al menos un producto', 'error'); return; }
     const cantidadesValidas = validos.every((i) =>
-      Number.isInteger(Number(i.paquetes)) && Number(i.paquetes) > 0 &&
+      Number.isInteger(Number(i.paquetes)) && Number(i.paquetes) >= 0 &&
+      Number.isInteger(Number(i.unidades_sueltas || 0)) && Number(i.unidades_sueltas || 0) >= 0 &&
+      (Number(i.paquetes) > 0 || Number(i.unidades_sueltas || 0) > 0) &&
       Number.isInteger(Number(i.unidades_por_paquete)) && Number(i.unidades_por_paquete) > 0 &&
       Number.isFinite(Number(i.costo_total)) && Number(i.costo_total) > 0
     );
@@ -140,9 +142,11 @@ Responde SOLO JSON sin backticks:
           nombre: item.nombre?.trim() || null,
           categoria_id: item.categoria_id ? Number(item.categoria_id) : null,
           paquetes: Number(item.paquetes),
+          unidades_sueltas: Number(item.unidades_sueltas || 0),
           unidades_por_paquete: Number(item.unidades_por_paquete),
           costo_total: Number(item.costo_total),
           precio_venta: item.precio_venta ? Number(item.precio_venta) : null,
+          precio_paquete: item.precio_paquete ? Number(item.precio_paquete) : null,
           unidad_compra: item.unidad_compra || null,
           unidad_venta: item.unidad_venta || null,
         })),
@@ -200,6 +204,7 @@ Responde SOLO JSON sin backticks:
       nombre: product ? product.nombre : next[idx].nombre,
       categoria_id: product?.categoria_id ? String(product.categoria_id) : next[idx].categoria_id,
       precio_venta: product ? String(product.precio) : next[idx].precio_venta,
+      precio_paquete: product?.precio_paquete ? String(product.precio_paquete) : '',
       unidades_por_paquete: product?.unidades_por_presentacion ? String(product.unidades_por_presentacion) : next[idx].unidades_por_paquete,
       unidad_compra: product?.unidad_compra || '',
       unidad_venta: product?.unidad_venta || '',
@@ -215,13 +220,14 @@ Responde SOLO JSON sin backticks:
   const updateManualProduct = (idx, productId) => setManualItems((prev) => linkExistingProduct(prev, idx, productId));
 
   const calcPreview = (item) => {
-    const paq  = parseInt(item.paquetes) || 1;
+    const paq  = parseInt(item.paquetes) || 0;
     const upaq = parseInt(item.unidades_por_paquete) || 1;
     const ct   = parseFloat(item.costo_total) || 0;
-    const cu   = ct / (paq * upaq);
+    const totalU = paq * upaq + (parseInt(item.unidades_sueltas) || 0);
+    const cu   = totalU > 0 ? ct / totalU : 0;
     const pv   = parseFloat(item.precio_venta) || 0;
     const margen = pv > 0 ? ((pv - cu) / pv) * 100 : 0;
-    return { cu, totalU: paq * upaq, margen };
+    return { cu, totalU, margen };
   };
 
   if (loading) return <div className="flex justify-center py-20"><Spinner size="lg" /></div>;
@@ -357,7 +363,8 @@ Responde SOLO JSON sin backticks:
                       {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
                     </select>
                     <div className="grid grid-cols-2 gap-2 mb-2">
-                      <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateExtractedItem(idx, 'paquetes', e.target.value)} /></div>
+                      <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateExtractedItem(idx, 'paquetes', e.target.value)} /></div>
+                      <div><label className="text-[9px] font-bold text-muted">Unidades sueltas</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_sueltas || '0'} onChange={(e) => updateExtractedItem(idx, 'unidades_sueltas', e.target.value)} /></div>
                       <div><label className="text-[9px] font-bold text-muted">Uds/paquete</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_por_paquete} onChange={(e) => updateExtractedItem(idx, 'unidades_por_paquete', e.target.value)} /></div>
                       <div><label className="text-[9px] font-bold text-muted">Costo total (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.costo_total} onChange={(e) => updateExtractedItem(idx, 'costo_total', e.target.value)} /></div>
                       <div><label className="text-[9px] font-bold text-bodega">Precio venta (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs font-bold text-bodega" value={item.precio_venta} onChange={(e) => updateExtractedItem(idx, 'precio_venta', e.target.value)} /></div>
@@ -400,7 +407,8 @@ Responde SOLO JSON sin backticks:
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
                 </select>
                 <div className="grid grid-cols-2 gap-2 mb-2">
-                  <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateManualItem(idx, 'paquetes', e.target.value)} /></div>
+                  <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateManualItem(idx, 'paquetes', e.target.value)} /></div>
+                  <div><label className="text-[9px] font-bold text-muted">Unidades sueltas</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_sueltas || '0'} onChange={(e) => updateManualItem(idx, 'unidades_sueltas', e.target.value)} /></div>
                   <div><label className="text-[9px] font-bold text-muted">Uds/paquete</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_por_paquete} onChange={(e) => updateManualItem(idx, 'unidades_por_paquete', e.target.value)} /></div>
                   <div><label className="text-[9px] font-bold text-muted">Costo total (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.costo_total} onChange={(e) => updateManualItem(idx, 'costo_total', e.target.value)} /></div>
                   <div><label className="text-[9px] font-bold text-bodega">Precio venta (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs font-bold text-bodega" value={item.precio_venta} onChange={(e) => updateManualItem(idx, 'precio_venta', e.target.value)} /></div>

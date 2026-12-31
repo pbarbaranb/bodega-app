@@ -7,15 +7,13 @@ import Spinner from '../components/ui/Spinner';
 
 function ProductCard({ p, qty, onAdd }) {
   const low = p.stock > 0 && p.stock < 5;
+  const unitQty = qty?.unidad || 0;
+  const packageQty = qty?.paquete || 0;
   return (
-    <button
-      onClick={() => onAdd(p.id)}
-      disabled={p.stock === 0}
-      className={`relative overflow-hidden rounded-2xl bg-white text-left shadow-sm transition active:scale-[0.98] ${qty > 0 ? 'ring-2 ring-bodega' : ''} ${p.stock === 0 ? 'opacity-50' : ''}`}
-    >
-      {qty > 0 && (
+    <div className={`relative overflow-hidden rounded-2xl bg-white text-left shadow-sm ${unitQty + packageQty > 0 ? 'ring-2 ring-bodega' : ''} ${p.stock === 0 ? 'opacity-50' : ''}`}>
+      {unitQty + packageQty > 0 && (
         <span className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bodega text-xs font-extrabold text-white">
-          {qty}
+          {unitQty + packageQty}
         </span>
       )}
       <div className="flex h-24 items-center justify-center overflow-hidden bg-cream text-4xl">
@@ -25,12 +23,17 @@ function ProductCard({ p, qty, onAdd }) {
       </div>
       <div className="p-2.5">
         <div className="line-clamp-2 text-xs font-extrabold leading-tight">{p.nombre}</div>
-        <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)}</div>
+        <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)} / {p.unidad_venta || 'unidad'}</div>
+        {p.precio_paquete && <div className="font-mono text-[10px] font-bold text-bodega">{formatMoney(p.precio_paquete)} / {p.unidad_compra || 'paquete'}</div>}
         <div className={`text-[10px] font-bold ${p.stock === 0 ? 'text-red' : low ? 'text-yellow' : 'text-muted'}`}>
           {p.stock === 0 ? '❌ Sin stock' : low ? `⚠️ ${p.stock} uds` : `${p.stock} uds`}
         </div>
       </div>
-    </button>
+      <div className="grid grid-cols-2 gap-1 p-2 pt-0">
+        <button onClick={() => onAdd(p.id, 'unidad')} disabled={p.stock === 0} className="rounded-lg bg-bodega/10 py-2 text-[10px] font-extrabold text-bodega">+ Unidad</button>
+        {p.precio_paquete && <button onClick={() => onAdd(p.id, 'paquete')} disabled={p.stock < (Number(p.unidades_por_presentacion) || Infinity)} className="rounded-lg bg-bodega py-2 text-[10px] font-extrabold text-white">+ Paquete</button>}
+      </div>
+    </div>
   );
 }
 
@@ -56,8 +59,8 @@ export default function Venta() {
     setCartExpanded(cartItems.length > 0);
   }, [cartItems.length]);
 
-  const handleAdd = (id) => {
-    const r = addToCart(id);
+  const handleAdd = (id, presentation) => {
+    const r = addToCart(id, presentation);
     if (!r.ok) showToast(r.msg, 'error');
   };
 
@@ -119,7 +122,7 @@ export default function Venta() {
             <div className="-mx-1 flex gap-3 overflow-x-auto px-1 pb-1">
               {topProducts.map((p) => (
                 <div key={p.id} className="w-28 shrink-0">
-                  <ProductCard p={p} qty={cart[p.id] || 0} onAdd={handleAdd} />
+                  <ProductCard p={p} qty={cart[p.id]} onAdd={handleAdd} />
                 </div>
               ))}
             </div>
@@ -143,7 +146,7 @@ export default function Venta() {
               <p className="mb-2 text-xs font-extrabold uppercase text-muted">{group.emoji} {name}</p>
               <div className="grid grid-cols-2 gap-3">
                 {group.items.map((p) => (
-                  <ProductCard key={p.id} p={p} qty={cart[p.id] || 0} onAdd={handleAdd} />
+                  <ProductCard key={p.id} p={p} qty={cart[p.id]} onAdd={handleAdd} />
                 ))}
               </div>
             </div>
@@ -181,13 +184,12 @@ export default function Venta() {
                     <div key={p.id} className="flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
                         <div className="truncate text-xs font-extrabold">{p.nombre}</div>
-                        <div className="text-[10px] font-bold text-muted">{formatMoney(p.precio)} c/u</div>
+                        <div className="text-[10px] font-bold text-muted">{p.unidadQty ? `${p.unidadQty} ${p.unidad_venta || 'unidades'} · ` : ''}{p.paqueteQty ? `${p.paqueteQty} ${p.unidad_compra || 'paquetes'}` : ''}</div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
-                        <button onClick={() => changeQty(p.id, -1)} className="flex h-8 w-8 items-center justify-center rounded-lg bg-cream text-base font-bold">−</button>
-                        <span className="w-5 text-center text-sm font-extrabold">{p.qty}</span>
-                        <button onClick={() => changeQty(p.id, 1)} className="flex h-8 w-8 items-center justify-center rounded-lg bg-cream text-base font-bold">+</button>
-                        <span className="w-14 text-right font-mono text-xs font-bold text-bodega">{formatMoney(p.precio * p.qty)}</span>
+                        <div className="flex items-center gap-1"><button onClick={() => changeQty(p.id, -1, 'unidad')} className="flex h-7 w-7 items-center justify-center rounded-lg bg-cream text-sm font-bold">−</button><span className="w-4 text-center text-xs font-extrabold">{p.unidadQty}</span><button onClick={() => changeQty(p.id, 1, 'unidad')} className="flex h-7 w-7 items-center justify-center rounded-lg bg-cream text-sm font-bold">+</button></div>
+                        {p.precio_paquete && <div className="flex items-center gap-1"><button onClick={() => changeQty(p.id, -1, 'paquete')} className="flex h-7 w-7 items-center justify-center rounded-lg bg-cream text-sm font-bold">−</button><span className="w-4 text-center text-xs font-extrabold">{p.paqueteQty}</span><button onClick={() => changeQty(p.id, 1, 'paquete')} className="flex h-7 w-7 items-center justify-center rounded-lg bg-cream text-sm font-bold">+</button></div>}
+                        <span className="w-14 text-right font-mono text-xs font-bold text-bodega">{formatMoney(p.lineTotal)}</span>
                       </div>
                     </div>
                   ))}

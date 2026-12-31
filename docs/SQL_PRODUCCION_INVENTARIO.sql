@@ -1,9 +1,9 @@
 -- BODEGA APP: migración aditiva para costos e inventario
 -- Requiere PostgreSQL / Supabase. Ejecutar como administrador SQL.
 -- No borra ni renombra tablas o columnas existentes.
--- La aplicación actual NO llama todavía estas funciones RPC. Hasta integrar
--- el frontend, sus compras/ventas seguirán usando el flujo antiguo y no
--- generarán movimientos en inventario_movimientos.
+-- La aplicación llama estas funciones RPC para registrar compras, ventas y
+-- ajustes. Ejecutar esta migración antes de usar precios por paquete o chicles
+-- como vuelto para que la base de datos acepte y registre esos datos.
 --
 -- Costo ponderado móvil. Los costos históricos faltantes quedan NULL.
 -- Esta migración no cambia las políticas RLS de tablas existentes.
@@ -15,10 +15,19 @@ alter table public.productos
   add column if not exists unidad_compra text,
   add column if not exists unidades_por_presentacion integer,
   add column if not exists unidad_venta text,
+  add column if not exists precio_paquete numeric(12,2),
   add column if not exists costo_promedio numeric(12,4);
 
 alter table public.venta_items
-  add column if not exists costo_unitario numeric(12,4);
+  add column if not exists costo_unitario numeric(12,4),
+  add column if not exists cantidad_paquetes integer not null default 0,
+  add column if not exists unidades_por_paquete integer,
+  add column if not exists precio_paquete numeric(12,2);
+
+alter table public.ventas
+  add column if not exists vuelto_chicle_cantidad integer not null default 0,
+  add column if not exists vuelto_chicle_importe numeric(12,2) not null default 0,
+  add column if not exists vuelto_chicle_producto_id integer references public.productos(id);
 
 do $$ begin
   if not exists (
@@ -114,9 +123,11 @@ declare
   v_paquetes integer;
   v_unidades_paquete integer;
   v_unidades integer;
+  v_unidades_sueltas integer;
   v_costo_total numeric(12,2);
   v_costo_unitario numeric(12,4);
   v_precio_venta numeric(12,2);
+  v_precio_paquete numeric(12,2);
   v_costo_anterior numeric(12,4);
   v_suma numeric(12,2) := 0;
 begin
@@ -136,11 +147,13 @@ begin
   loop
     v_paquetes := (v_item->>'paquetes')::integer;
     v_unidades_paquete := (v_item->>'unidades_por_paquete')::integer;
+    v_unidades_sueltas := coalesce(nullif(v_item->>'unidades_sueltas','')::integer, 0);
     v_costo_total := (v_item->>'costo_total')::numeric;
-    if v_paquetes <= 0 or v_unidades_paquete <= 0 or v_costo_total <= 0 then
-      raise exception 'Paquetes, unidades por presentación y costo deben ser positivos';
+    if v_paquetes < 0 or v_unidades_sueltas < 0 or v_unidades_paquete <= 0 or v_costo_total <= 0
+       or (v_paquetes = 0 and v_unidades_sueltas = 0) then
+      raise exception 'Ingresa paquetes o unidades sueltas y un costo positivo';
     end if;
-    if (v_paquetes::bigint * v_unidades_paquete::bigint) > 2147483647 then
+    if (v_paquetes::bigint * v_unidades_paquete::bigint + v_unidades_sueltas) > 2147483647 then
       raise exception 'La cantidad de unidades excede el límite permitido';
     end if;
     v_suma := v_suma + v_costo_total;
@@ -154,10 +167,12 @@ begin
   loop
     v_paquetes := (v_item->>'paquetes')::integer;
     v_unidades_paquete := (v_item->>'unidades_por_paquete')::integer;
-    v_unidades := v_paquetes * v_unidades_paquete;
+    v_unidades_sueltas := coalesce(nullif(v_item->>'unidades_sueltas','')::integer, 0);
+    v_unidades := v_paquetes * v_unidades_paquete + v_unidades_sueltas;
     v_costo_total := (v_item->>'costo_total')::numeric;
     v_costo_unitario := round(v_costo_total / v_unidades, 4);
     v_precio_venta := nullif(v_item->>'precio_venta','')::numeric;
+    v_precio_paquete := nullif(v_item->>'precio_paquete','')::numeric;
 
     if nullif(v_item->>'producto_id','') is null then
       if nullif(trim(v_item->>'nombre'), '') is null then
@@ -165,12 +180,12 @@ begin
       end if;
       insert into public.productos
         (nombre, categoria_id, precio, stock, activo,
-         unidad_compra, unidades_por_presentacion, unidad_venta, costo_promedio)
+         unidad_compra, unidades_por_presentacion, unidad_venta, costo_promedio, precio_paquete)
       values
         (trim(v_item->>'nombre'), nullif(v_item->>'categoria_id','')::integer,
          coalesce(v_precio_venta, round(v_costo_unitario * 1.4, 2)), 0, true,
          nullif(trim(v_item->>'unidad_compra'), ''), v_unidades_paquete,
-         nullif(trim(v_item->>'unidad_venta'), ''), null)
+         nullif(trim(v_item->>'unidad_venta'), ''), null, v_precio_paquete)
       returning id into v_producto_id;
     else
       v_producto_id := (v_item->>'producto_id')::integer;
@@ -208,6 +223,7 @@ begin
             + (v_unidades * v_costo_unitario))
           / (v_producto.stock + v_unidades), 4),
         precio = coalesce(v_precio_venta, precio),
+        precio_paquete = coalesce(v_precio_paquete, precio_paquete),
         unidad_compra = coalesce(nullif(trim(v_item->>'unidad_compra'), ''), unidad_compra),
         unidades_por_presentacion = v_unidades_paquete,
         unidad_venta = coalesce(nullif(trim(v_item->>'unidad_venta'), ''), unidad_venta)
@@ -255,6 +271,14 @@ declare
   v_voucher_url text;
   v_monto_recibido numeric(10,2);
   v_vuelto numeric(10,2);
+  v_paquetes integer;
+  v_unidades_paquete integer;
+  v_unidades_unitarias integer;
+  v_precio_linea numeric(12,2);
+  v_chicle_id integer;
+  v_chicle_cantidad integer;
+  v_chicle_importe numeric(12,2);
+  v_chicle public.productos%rowtype;
 begin
   if auth.uid() is null then raise exception 'Se requiere una sesión autenticada'; end if;
   select * into v_usuario from public.usuarios
@@ -276,7 +300,9 @@ begin
   loop
     v_producto_id := (v_item->>'producto_id')::integer;
     v_cantidad := (v_item->>'cantidad')::integer;
+    v_paquetes := coalesce(nullif(v_item->>'cantidad_paquetes','')::integer, 0);
     if v_cantidad <= 0 then raise exception 'La cantidad debe ser positiva'; end if;
+    if v_paquetes < 0 then raise exception 'La cantidad de paquetes no puede ser negativa'; end if;
     select * into v_producto from public.productos
       where id = v_producto_id and activo is true for update;
     if not found then raise exception 'Producto % inexistente o inactivo', v_producto_id; end if;
@@ -284,7 +310,14 @@ begin
       raise exception 'Stock insuficiente para % (disponible %, solicitado %)',
         v_producto.nombre, v_producto.stock, v_cantidad;
     end if;
-    v_total := v_total + (v_producto.precio * v_cantidad);
+    v_unidades_paquete := coalesce(v_producto.unidades_por_presentacion, 0);
+    if v_paquetes > 0 and (v_producto.precio_paquete is null or v_unidades_paquete <= 0) then
+      raise exception 'Configura precio y unidades por paquete para %', v_producto.nombre;
+    end if;
+    v_unidades_unitarias := v_cantidad - (v_paquetes * v_unidades_paquete);
+    if v_unidades_unitarias < 0 then raise exception 'Cantidad de paquetes inválida para %', v_producto.nombre; end if;
+    v_precio_linea := (v_producto.precio * v_unidades_unitarias) + (coalesce(v_producto.precio_paquete, 0) * v_paquetes);
+    v_total := v_total + v_precio_linea;
   end loop;
 
   v_cliente_id := nullif(p_extra->>'cliente_id','')::bigint;
@@ -306,17 +339,34 @@ begin
   v_voucher_url := nullif(p_extra->>'voucher_url','');
   v_monto_recibido := nullif(p_extra->>'monto_recibido','')::numeric;
   v_vuelto := nullif(p_extra->>'vuelto','')::numeric;
+  v_chicle_id := nullif(p_extra->>'vuelto_chicle_producto_id','')::integer;
+  v_chicle_cantidad := coalesce(nullif(p_extra->>'vuelto_chicle_cantidad','')::integer, 0);
+  v_chicle_importe := coalesce(nullif(p_extra->>'vuelto_chicle_importe','')::numeric, 0);
+  if v_chicle_cantidad < 0 or v_chicle_importe < 0 then raise exception 'Vuelto en chicle inválido'; end if;
+  if v_chicle_cantidad > 0 then
+    if p_metodo_pago <> 'cash' or v_chicle_id is null then raise exception 'El vuelto en chicle solo corresponde a efectivo'; end if;
+    if exists (select 1 from jsonb_array_elements(p_items) x where (x.value->>'producto_id')::integer = v_chicle_id) then
+      raise exception 'El chicle de vuelto no puede repetirse en el carrito';
+    end if;
+    select * into v_chicle from public.productos where id = v_chicle_id and activo is true for update;
+    if not found or lower(trim(v_chicle.nombre)) <> 'chicle' then raise exception 'Producto Chicle no configurado'; end if;
+    if v_chicle.stock < v_chicle_cantidad then raise exception 'Stock insuficiente de chicles'; end if;
+    if round(v_chicle.precio * v_chicle_cantidad, 2) <> round(v_chicle_importe, 2) then raise exception 'El importe del vuelto en chicle no coincide con el precio'; end if;
+  elsif v_chicle_id is not null or v_chicle_importe <> 0 then
+    raise exception 'Cantidad de chicles inválida';
+  end if;
+  if v_chicle_importe > coalesce(v_vuelto, 0) then raise exception 'El vuelto en chicle supera el vuelto total'; end if;
   if p_metodo_pago = 'cash' and v_monto_recibido is not null
      and v_monto_recibido < v_total then raise exception 'Monto recibido menor al total'; end if;
 
   insert into public.ventas
     (usuario_id, total, metodo_pago, estado, cliente_id,
      monto_yape, numero_operacion, fecha_hora, nombre_pagador, voucher_url,
-     monto_recibido, vuelto)
+     monto_recibido, vuelto, vuelto_chicle_cantidad, vuelto_chicle_importe, vuelto_chicle_producto_id)
   values
     (v_usuario.id, v_total, p_metodo_pago, v_estado, v_cliente_id,
      v_monto_yape, v_numero_operacion, v_fecha_hora, v_nombre_pagador, v_voucher_url,
-     v_monto_recibido, v_vuelto)
+     v_monto_recibido, v_vuelto, v_chicle_cantidad, v_chicle_importe, v_chicle_id)
   returning id into v_venta_id;
 
   for v_item in
@@ -325,13 +375,18 @@ begin
   loop
     v_producto_id := (v_item->>'producto_id')::integer;
     v_cantidad := (v_item->>'cantidad')::integer;
+    v_paquetes := coalesce(nullif(v_item->>'cantidad_paquetes','')::integer, 0);
     select * into v_producto from public.productos where id = v_producto_id for update;
+    v_unidades_paquete := coalesce(v_producto.unidades_por_presentacion, 0);
+    v_unidades_unitarias := v_cantidad - (v_paquetes * v_unidades_paquete);
+    v_precio_linea := (v_producto.precio * v_unidades_unitarias) + (coalesce(v_producto.precio_paquete, 0) * v_paquetes);
 
     insert into public.venta_items
-      (venta_id, producto_id, nombre_producto, precio_unitario, cantidad, costo_unitario)
+      (venta_id, producto_id, nombre_producto, precio_unitario, cantidad, costo_unitario,
+       cantidad_paquetes, unidades_por_paquete, precio_paquete)
     values
       (v_venta_id, v_producto.id, v_producto.nombre, v_producto.precio,
-       v_cantidad, v_producto.costo_promedio);
+       v_cantidad, v_producto.costo_promedio, v_paquetes, nullif(v_unidades_paquete, 0), v_producto.precio_paquete);
 
     update public.productos set stock = stock - v_cantidad where id = v_producto_id;
     insert into public.inventario_movimientos
@@ -342,6 +397,20 @@ begin
        v_producto.stock - v_cantidad, v_producto.costo_promedio,
        v_venta_id, v_usuario.id);
   end loop;
+
+  if v_chicle_cantidad > 0 then
+    insert into public.venta_items
+      (venta_id, producto_id, nombre_producto, precio_unitario, cantidad, costo_unitario)
+    values (v_venta_id, v_chicle.id, v_chicle.nombre || ' (vuelto)', 0,
+      v_chicle_cantidad, v_chicle.costo_promedio);
+    update public.productos set stock = stock - v_chicle_cantidad where id = v_chicle_id;
+    insert into public.inventario_movimientos
+      (producto_id, tipo, cantidad, stock_anterior, stock_nuevo,
+       costo_unitario, venta_id, creado_por)
+    values (v_chicle_id, 'venta', v_chicle_cantidad, v_chicle.stock,
+      v_chicle.stock - v_chicle_cantidad, v_chicle.costo_promedio,
+      v_venta_id, v_usuario.id);
+  end if;
 
   return v_venta_id;
 end;

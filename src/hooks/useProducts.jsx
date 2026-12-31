@@ -40,22 +40,35 @@ export function ProductsProvider({ children }) {
     setTopSellerIds(sorted);
   }, []);
 
-  const addToCart = (id) => {
+  const addToCart = (id, presentation = 'unidad') => {
     const p = products.find((x) => x.id === id);
     if (!p || p.stock === 0) return { ok: false, msg: 'Sin stock' };
-    const qty = cart[id] || 0;
-    if (qty >= p.stock) return { ok: false, msg: 'No hay más stock' };
-    setCart((c) => ({ ...c, [id]: qty + 1 }));
+    const current = cart[id] || { unidad: 0, paquete: 0 };
+    const unidadesPaquete = Number(p.unidades_por_presentacion) || 0;
+    const next = { ...current, [presentation]: (current[presentation] || 0) + 1 };
+    const unidadesTotales = next.unidad + next.paquete * unidadesPaquete;
+    if (presentation === 'paquete' && (!unidadesPaquete || !p.precio_paquete)) return { ok: false, msg: 'Configura el precio y las unidades del paquete' };
+    if (unidadesTotales > p.stock) return { ok: false, msg: 'No hay suficiente stock para esa cantidad' };
+    setCart((c) => ({ ...c, [id]: next }));
     return { ok: true };
   };
 
-  const changeQty = (id, delta) => {
+  const changeQty = (id, delta, presentation = 'unidad') => {
     const p = products.find((x) => x.id === id);
     setCart((c) => {
       const next = { ...c };
-      const qty = (next[id] || 0) + delta;
-      if (qty <= 0) delete next[id];
-      else next[id] = p ? Math.min(qty, p.stock) : qty;
+      const current = next[id] || { unidad: 0, paquete: 0 };
+      const updated = { ...current, [presentation]: Math.max(0, (current[presentation] || 0) + delta) };
+      const stockUds = p ? Number(p.stock) : Infinity;
+      const packageSize = Number(p?.unidades_por_presentacion) || 0;
+      while (updated.unidad + updated.paquete * packageSize > stockUds) {
+        if (presentation === 'paquete' && updated.paquete > 0) updated.paquete -= 1;
+        else if (updated.unidad > 0) updated.unidad -= 1;
+        else if (updated.paquete > 0) updated.paquete -= 1;
+        else break;
+      }
+      if (updated.unidad + updated.paquete === 0) delete next[id];
+      else next[id] = updated;
       return next;
     });
   };
@@ -64,19 +77,19 @@ export function ProductsProvider({ children }) {
 
   const cartTotal = Object.entries(cart).reduce((sum, [id, qty]) => {
     const p = products.find((x) => x.id === Number(id));
-    return sum + (p ? p.precio * qty : 0);
+    return sum + (p ? p.precio * qty.unidad + (p.precio_paquete || 0) * qty.paquete : 0);
   }, 0);
 
   const cartItems = Object.entries(cart)
     .filter(([, qty]) => qty > 0)
     .map(([id, qty]) => {
       const p = products.find((x) => x.id === Number(id));
-      return p ? { ...p, qty } : null;
+      return p ? { ...p, unidadQty: qty.unidad, paqueteQty: qty.paquete, qty: qty.unidad + qty.paquete * (Number(p.unidades_por_presentacion) || 0), lineTotal: p.precio * qty.unidad + (p.precio_paquete || 0) * qty.paquete } : null;
     })
     .filter(Boolean);
 
   const registerSale = async (extraData = {}) => {
-    const items = cartItems.map((p) => ({ producto_id: p.id, cantidad: p.qty }));
+    const items = cartItems.map((p) => ({ producto_id: p.id, cantidad: p.qty, cantidad_paquetes: p.paqueteQty }));
     const { data: ventaId, error } = await supabase.rpc('rpc_registrar_venta', {
       p_metodo_pago: selectedPay,
       p_items: items,
