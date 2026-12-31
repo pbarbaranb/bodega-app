@@ -5,6 +5,15 @@ import { useToast } from '../components/ui/Toast';
 import { Card, CenterModal, Btn, Input, Select } from '../components/ui/Modal';
 import Spinner from '../components/ui/Spinner';
 
+function NumberField({ label, value, onChange, step = '1' }) {
+  return (
+    <label className="block text-[9px] font-bold text-muted">
+      <span className="mb-1 block">{label}</span>
+      <input type="number" min="0" step={step} value={value ?? ''} onChange={(e) => onChange(e.target.value)} className="w-full rounded-lg bg-white p-2 font-mono text-xs text-ink" />
+    </label>
+  );
+}
+
 export default function Compras() {
   const { showToast } = useToast();
   const [loading, setLoading]     = useState(true);
@@ -34,7 +43,7 @@ export default function Compras() {
 
   function today() { return getPeruDate(); }
   function newItem(defaultCatId = '') {
-    return { nombre: '', categoria_id: defaultCatId, paquetes: '1', unidades_sueltas: '0', unidades_por_paquete: '1', costo_total: '', precio_venta: '', precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
+    return { nombre: '', categoria_id: defaultCatId, cajas: '0', paquetes: '0', unidades_sueltas: '0', paquetes_por_caja: '', unidades_por_paquete: '', costo_caja: '', costo_paquete: '', costo_total: '', precio_venta: '', precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
   }
 
   const load = async () => {
@@ -42,7 +51,7 @@ export default function Compras() {
     const [{ data: comp }, { data: cats }, { data: prods }] = await Promise.all([
       supabase.from('compras').select('*').order('created_at', { ascending: false }),
       supabase.from('categorias').select('*').order('nombre'),
-      supabase.from('productos').select('id, nombre, precio, precio_paquete, stock, categoria_id, unidad_compra, unidades_por_presentacion, unidad_venta').eq('activo', true).order('nombre'),
+      supabase.from('productos').select('id, nombre, precio, precio_paquete, stock, categoria_id, unidad_compra, paquetes_por_caja, unidades_por_presentacion, unidad_venta').eq('activo', true).order('nombre'),
     ]);
     setCompras(comp || []);
     setCategories(cats || []);
@@ -54,13 +63,46 @@ export default function Compras() {
     setSelected(compra);
     const { data } = await supabase
       .from('costos')
-      .select('*, productos(nombre, precio, stock)')
+      .select('*, productos(nombre, precio, precio_paquete, stock)')
       .eq('compra_id', compra.id)
       .order('id');
     setDetalles(data || []);
   };
 
   useEffect(() => { load(); }, []);
+
+  const totalUnidades = (item) => {
+    const cajas = parseInt(item.cajas) || 0;
+    const paquetes = parseInt(item.paquetes) || 0;
+    const paquetesPorCaja = parseInt(item.paquetes_por_caja) || 0;
+    const unidadesPorPaquete = parseInt(item.unidades_por_paquete) || 0;
+    const sueltas = parseInt(item.unidades_sueltas) || 0;
+    return cajas * paquetesPorCaja * unidadesPorPaquete + paquetes * unidadesPorPaquete + sueltas;
+  };
+
+  const costoCalculado = (item) => {
+    const direct = item.costo_total === '' ? null : Number(item.costo_total);
+    if (direct !== null && Number.isFinite(direct)) return direct;
+    const cajas = parseInt(item.cajas) || 0;
+    const paquetes = parseInt(item.paquetes) || 0;
+    const sueltas = parseInt(item.unidades_sueltas) || 0;
+    const paquetesPorCaja = parseInt(item.paquetes_por_caja) || 0;
+    const unidadesPorPaquete = parseInt(item.unidades_por_paquete) || 0;
+    const costoCaja = item.costo_caja === '' ? null : Number(item.costo_caja);
+    const costoPaquete = item.costo_paquete === '' ? null : Number(item.costo_paquete);
+    let result = 0;
+    let hasCost = false;
+    if (costoCaja !== null && Number.isFinite(costoCaja)) { result += cajas * costoCaja; hasCost = true; }
+    else if (costoPaquete !== null && Number.isFinite(costoPaquete) && paquetesPorCaja > 0) { result += cajas * paquetesPorCaja * costoPaquete; hasCost = true; }
+    if (costoPaquete !== null && Number.isFinite(costoPaquete)) { result += paquetes * costoPaquete; hasCost = true; }
+    else if (costoCaja !== null && Number.isFinite(costoCaja) && paquetesPorCaja > 0) { result += paquetes * costoCaja / paquetesPorCaja; hasCost = true; }
+    if (sueltas > 0 && unidadesPorPaquete > 0) {
+      const costoUnidad = costoPaquete !== null ? costoPaquete / unidadesPorPaquete
+        : costoCaja !== null && paquetesPorCaja > 0 ? costoCaja / (paquetesPorCaja * unidadesPorPaquete) : null;
+      if (costoUnidad !== null && Number.isFinite(costoUnidad)) { result += sueltas * costoUnidad; hasCost = true; }
+    }
+    return hasCost ? Math.round(result * 100) / 100 : null;
+  };
 
   // ── SCAN TICKET ─────────────────────────────────────────────
   const onTicketPhoto = async (e) => {
@@ -75,9 +117,9 @@ export default function Compras() {
     const defaultCatId = categories[0]?.id || '';
     const prompt = `Analiza este ticket de compra de bodega/tienda peruana.
 Extrae: nombre del proveedor, fecha de compra (formato YYYY-MM-DD) y lista de productos.
-Para cada producto extrae: nombre, cantidad de paquetes, unidades por paquete, unidades sueltas compradas y costo total pagado. Si se compró solo por unidades, paquetes puede ser 0.
+Para cada producto extrae: nombre, cajas, paquetes dentro de cada caja, paquetes sueltos, unidades por paquete, unidades sueltas y costo total pagado. Si no hay cajas, cajas puede ser 0.
 Responde SOLO JSON sin backticks:
-{"proveedor":"","fecha_compra":"","items":[{"nombre":"","paquetes":1,"unidades_por_paquete":1,"unidades_sueltas":0,"costo_total":0}]}`;
+{"proveedor":"","fecha_compra":"","items":[{"nombre":"","cajas":0,"paquetes_por_caja":1,"paquetes":1,"unidades_por_paquete":1,"unidades_sueltas":0,"costo_total":0}]}`;
     try {
       const raw  = await callClaude(prompt, scanPhoto.base64, scanPhoto.mime);
       const data = parseClaudeJson(raw);
@@ -85,12 +127,16 @@ Responde SOLO JSON sin backticks:
         proveedor: data.proveedor || '',
         fecha_compra: data.fecha_compra || today(),
         items: (data.items || []).map((i) => {
-          const paq  = parseInt(i.paquetes) || 1;
-          const upaq = parseInt(i.unidades_por_paquete) || 1;
+          const paq  = parseInt(i.paquetes) || 0;
+          const upaq = parseInt(i.unidades_por_paquete) || 0;
+          const cajas = parseInt(i.cajas) || 0;
+          const ppc = parseInt(i.paquetes_por_caja) || 0;
+          const sueltas = parseInt(i.unidades_sueltas) || 0;
           const ct   = parseFloat(i.costo_total) || 0;
-          const cu   = ct / (paq * upaq);
-          const pvSug = Math.ceil(cu * 1.4 * 10) / 10;
-          return { nombre: i.nombre || '', categoria_id: defaultCatId, paquetes: String(paq), unidades_sueltas: String(parseInt(i.unidades_sueltas) || 0), unidades_por_paquete: String(upaq), costo_total: String(ct), precio_venta: pvSug.toFixed(2), precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
+          const total = cajas * ppc * upaq + paq * upaq + sueltas;
+          const cu   = total > 0 ? ct / total : 0;
+          const pvSug = cu > 0 ? (Math.ceil(cu * 1.4 * 10) / 10).toFixed(2) : '';
+          return { nombre: i.nombre || '', categoria_id: defaultCatId, cajas: String(cajas), paquetes: String(paq), unidades_sueltas: String(sueltas), paquetes_por_caja: String(ppc), unidades_por_paquete: String(upaq), costo_caja: '', costo_paquete: '', costo_total: ct > 0 ? String(ct) : '', precio_venta: pvSug, precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
         }),
       });
       setScanStep(3);
@@ -113,22 +159,31 @@ Responde SOLO JSON sin backticks:
         nombre: match.nombre,
         categoria_id: match.categoria_id ? String(match.categoria_id) : item.categoria_id,
         precio_venta: String(match.precio),
+        precio_paquete: match.precio_paquete ? String(match.precio_paquete) : item.precio_paquete,
         unidad_compra: match.unidad_compra || item.unidad_compra,
         unidad_venta: match.unidad_venta || item.unidad_venta,
+        paquetes_por_caja: match.paquetes_por_caja ? String(match.paquetes_por_caja) : item.paquetes_por_caja,
         unidades_por_paquete: match.unidades_por_presentacion ? String(match.unidades_por_presentacion) : item.unidades_por_paquete,
       };
     });
-    const validos = itemsVinculados.filter((i) => (i.nombre?.trim() || i.producto_id) && parseFloat(i.costo_total) > 0);
-    if (!proveedor.trim() || !validos.length) { showToast('Completa proveedor y al menos un producto', 'error'); return; }
-    const cantidadesValidas = validos.every((i) =>
-      Number.isInteger(Number(i.paquetes)) && Number(i.paquetes) >= 0 &&
-      Number.isInteger(Number(i.unidades_sueltas || 0)) && Number(i.unidades_sueltas || 0) >= 0 &&
-      (Number(i.paquetes) > 0 || Number(i.unidades_sueltas || 0) > 0) &&
-      Number.isInteger(Number(i.unidades_por_paquete)) && Number(i.unidades_por_paquete) > 0 &&
-      Number.isFinite(Number(i.costo_total)) && Number(i.costo_total) > 0
-    );
-    if (!cantidadesValidas) {
-      showToast('Verifica paquetes, unidades por presentación y costo', 'error');
+    const validos = itemsVinculados.filter((i) => (i.nombre?.trim() || i.producto_id) && totalUnidades(i) > 0);
+    if (!proveedor.trim() || !validos.length) { showToast('Completa proveedor, producto y al menos una cantidad', 'error'); return; }
+    const validosCampos = validos.every((i) => {
+      const ints = ['cajas', 'paquetes', 'unidades_sueltas', 'paquetes_por_caja', 'unidades_por_paquete'];
+      if (ints.some((field) => i[field] !== '' && i[field] != null && (!Number.isInteger(Number(i[field])) || Number(i[field]) < 0))) return false;
+      if (Number(i.cajas || 0) > 0 && (!Number(i.paquetes_por_caja) || !Number(i.unidades_por_paquete))) return false;
+      if (Number(i.paquetes || 0) > 0 && !Number(i.unidades_por_paquete)) return false;
+      if (i.costo_total !== '' && (!Number.isFinite(Number(i.costo_total)) || Number(i.costo_total) < 0)) return false;
+      if (i.costo_caja !== '' && (!Number.isFinite(Number(i.costo_caja)) || Number(i.costo_caja) < 0)) return false;
+      if (i.costo_paquete !== '' && (!Number.isFinite(Number(i.costo_paquete)) || Number(i.costo_paquete) < 0)) return false;
+      if (i.precio_venta !== '' && (!Number.isFinite(Number(i.precio_venta)) || Number(i.precio_venta) < 0)) return false;
+      if (i.precio_paquete !== '' && (!Number.isFinite(Number(i.precio_paquete)) || Number(i.precio_paquete) < 0)) return false;
+      if (i.precio_paquete !== '' && Number(i.unidades_por_paquete || 0) <= 0) return false;
+      if (!i.producto_id && i.precio_venta === '' && costoCalculado(i) === null) return false;
+      return true;
+    });
+    if (!validosCampos) {
+      showToast('Verifica cantidades y equivalencias. Para un producto nuevo ingresa precio por unidad o algún costo.', 'error');
       return;
     }
     setSaving(true);
@@ -141,10 +196,14 @@ Responde SOLO JSON sin backticks:
           producto_id: item.producto_id ? Number(item.producto_id) : null,
           nombre: item.nombre?.trim() || null,
           categoria_id: item.categoria_id ? Number(item.categoria_id) : null,
-          paquetes: Number(item.paquetes),
+          cajas: Number(item.cajas || 0),
+          paquetes: Number(item.paquetes || 0),
           unidades_sueltas: Number(item.unidades_sueltas || 0),
-          unidades_por_paquete: Number(item.unidades_por_paquete),
-          costo_total: Number(item.costo_total),
+          paquetes_por_caja: Number(item.paquetes_por_caja || 0),
+          unidades_por_paquete: Number(item.unidades_por_paquete || 0),
+          costo_caja: item.costo_caja === '' ? null : Number(item.costo_caja),
+          costo_paquete: item.costo_paquete === '' ? null : Number(item.costo_paquete),
+          costo_total: costoCalculado(item),
           precio_venta: item.precio_venta ? Number(item.precio_venta) : null,
           precio_paquete: item.precio_paquete ? Number(item.precio_paquete) : null,
           unidad_compra: item.unidad_compra || null,
@@ -164,17 +223,22 @@ Responde SOLO JSON sin backticks:
   };
 
   // ── EDITAR ITEM DE COMPRA ────────────────────────────────────
-  const openEdit = (item) => { setEditItem({ ...item, precio_venta: item.productos?.precio ?? item.precio_venta ?? '' }); setEditOpen(true); };
+  const openEdit = (item) => { setEditItem({ ...item, precio_venta: item.productos?.precio ?? item.precio_venta ?? '', precio_paquete: item.productos?.precio_paquete ?? '' }); setEditOpen(true); };
 
   const saveEdit = async () => {
     if (!editItem) return;
     const pv = Number(editItem.precio_venta);
+    const ppaq = editItem.precio_paquete === '' ? null : Number(editItem.precio_paquete);
     if (!Number.isFinite(pv) || pv < 0) {
       showToast('Ingresa un precio de venta válido', 'error');
       return;
     }
+    if (ppaq !== null && (!Number.isFinite(ppaq) || ppaq < 0)) {
+      showToast('Ingresa un precio de venta por paquete válido', 'error');
+      return;
+    }
     try {
-      const { error: productError } = await supabase.from('productos').update({ precio: pv }).eq('id', editItem.producto_id);
+      const { error: productError } = await supabase.from('productos').update({ precio: pv, precio_paquete: ppaq }).eq('id', editItem.producto_id);
       if (productError) throw productError;
       showToast('✅ Actualizado', 'success');
       setEditOpen(false);
@@ -205,6 +269,7 @@ Responde SOLO JSON sin backticks:
       categoria_id: product?.categoria_id ? String(product.categoria_id) : next[idx].categoria_id,
       precio_venta: product ? String(product.precio) : next[idx].precio_venta,
       precio_paquete: product?.precio_paquete ? String(product.precio_paquete) : '',
+      paquetes_por_caja: product?.paquetes_por_caja ? String(product.paquetes_por_caja) : next[idx].paquetes_por_caja,
       unidades_por_paquete: product?.unidades_por_presentacion ? String(product.unidades_por_presentacion) : next[idx].unidades_por_paquete,
       unidad_compra: product?.unidad_compra || '',
       unidad_venta: product?.unidad_venta || '',
@@ -220,10 +285,8 @@ Responde SOLO JSON sin backticks:
   const updateManualProduct = (idx, productId) => setManualItems((prev) => linkExistingProduct(prev, idx, productId));
 
   const calcPreview = (item) => {
-    const paq  = parseInt(item.paquetes) || 0;
-    const upaq = parseInt(item.unidades_por_paquete) || 1;
-    const ct   = parseFloat(item.costo_total) || 0;
-    const totalU = paq * upaq + (parseInt(item.unidades_sueltas) || 0);
+    const totalU = totalUnidades(item);
+    const ct = costoCalculado(item) || 0;
     const cu   = totalU > 0 ? ct / totalU : 0;
     const pv   = parseFloat(item.precio_venta) || 0;
     const margen = pv > 0 ? ((pv - cu) / pv) * 100 : 0;
@@ -258,7 +321,8 @@ Responde SOLO JSON sin backticks:
                   <div className="flex-1 min-w-0">
                     <div className="truncate text-sm font-extrabold">{d.productos?.nombre || '—'}</div>
                     <div className="text-[10px] text-muted mt-0.5">
-                      {d.paquetes || 1} paq × {d.unidades_por_paquete || 1} uds = {d.total_unidades || d.unidades} uds · Stock actual: {d.productos?.stock ?? '—'}
+                      {d.cajas > 0 ? `${d.cajas} caja(s) × ${d.paquetes_por_caja || 0} paquetes × ${d.unidades_por_paquete || 1} uds` : `${d.paquetes_sueltos || d.paquetes || 0} paquete(s) × ${d.unidades_por_paquete || 1} uds`}
+                      {d.unidades_sueltas > 0 ? ` + ${d.unidades_sueltas} unidades sueltas` : ''} = {d.total_unidades || d.unidades} uds · Stock actual: {d.productos?.stock ?? '—'}
                     </div>
                     <div className="text-[10px] text-muted">
                       Costo/ud: {formatMoney(cu)} · Precio venta: {formatMoney(pv)}
@@ -275,12 +339,13 @@ Responde SOLO JSON sin backticks:
         </Card>
 
         {/* Modal editar item */}
-        <CenterModal open={editOpen} onClose={() => setEditOpen(false)} title="Actualizar precio de venta">
+        <CenterModal open={editOpen} onClose={() => setEditOpen(false)} title="Actualizar precios de venta">
           {editItem && (
             <>
               <div className="mb-3 rounded-xl bg-cream p-3 text-sm font-extrabold">{editItem.productos?.nombre}</div>
               <p className="mb-3 rounded-xl bg-yellow/15 p-3 text-xs font-bold">La compra y su costo son históricos. Aquí solo puedes cambiar el precio de venta actual.</p>
-              <Input label="Precio de venta (S/)" type="number" step="0.10" value={editItem.precio_venta || editItem.productos?.precio || ''} onChange={(e) => setEditItem({ ...editItem, precio_venta: e.target.value })} />
+              <Input label="Precio de venta por unidad (S/)" type="number" step="0.10" value={editItem.precio_venta ?? ''} onChange={(e) => setEditItem({ ...editItem, precio_venta: e.target.value })} />
+              <Input label="Precio de venta por paquete (opcional, S/)" type="number" step="0.10" value={editItem.precio_paquete ?? ''} onChange={(e) => setEditItem({ ...editItem, precio_paquete: e.target.value })} />
               <Btn onClick={saveEdit}>✅ Guardar cambios</Btn>
               <Btn variant="ghost" onClick={() => setEditOpen(false)}>Cancelar</Btn>
             </>
@@ -362,17 +427,27 @@ Responde SOLO JSON sin backticks:
                     <select className="mb-2 w-full rounded-lg bg-white p-2 text-xs font-bold" value={item.categoria_id} onChange={(e) => updateExtractedItem(idx, 'categoria_id', e.target.value)}>
                       {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
                     </select>
-                    <div className="grid grid-cols-2 gap-2 mb-2">
-                      <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateExtractedItem(idx, 'paquetes', e.target.value)} /></div>
-                      <div><label className="text-[9px] font-bold text-muted">Unidades sueltas</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_sueltas || '0'} onChange={(e) => updateExtractedItem(idx, 'unidades_sueltas', e.target.value)} /></div>
-                      <div><label className="text-[9px] font-bold text-muted">Uds/paquete</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_por_paquete} onChange={(e) => updateExtractedItem(idx, 'unidades_por_paquete', e.target.value)} /></div>
-                      <div><label className="text-[9px] font-bold text-muted">Costo total (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.costo_total} onChange={(e) => updateExtractedItem(idx, 'costo_total', e.target.value)} /></div>
-                      <div><label className="text-[9px] font-bold text-bodega">Precio venta (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs font-bold text-bodega" value={item.precio_venta} onChange={(e) => updateExtractedItem(idx, 'precio_venta', e.target.value)} /></div>
+                    <div className="mb-2 grid grid-cols-2 gap-2">
+                      <Input label="Unidad de compra (ej. caja)" value={item.unidad_compra} onChange={(e) => updateExtractedItem(idx, 'unidad_compra', e.target.value)} />
+                      <Input label="Unidad de venta (ej. botella)" value={item.unidad_venta} onChange={(e) => updateExtractedItem(idx, 'unidad_venta', e.target.value)} />
                     </div>
-                    <div className="grid grid-cols-3 gap-1 text-center text-[9px]">
-                      <div className="rounded bg-white p-1"><div className="text-muted">Total uds</div><div className="font-mono font-bold">{prev.totalU}</div></div>
-                      <div className="rounded bg-white p-1"><div className="text-muted">Costo/ud</div><div className="font-mono font-bold">{formatMoney(prev.cu)}</div></div>
-                      <div className="rounded bg-white p-1"><div className="text-muted">Margen</div><div className={`font-mono font-bold ${prev.margen >= 30 ? 'text-bodega' : prev.margen >= 15 ? 'text-yellow' : 'text-red'}`}>{prev.margen.toFixed(0)}%</div></div>
+                    <div className="mb-2 grid grid-cols-2 gap-2">
+                      <NumberField label="Cajas" value={item.cajas} onChange={(v) => updateExtractedItem(idx, 'cajas', v)} />
+                      <NumberField label="Paquetes sueltos" value={item.paquetes} onChange={(v) => updateExtractedItem(idx, 'paquetes', v)} />
+                      <NumberField label="Paquetes por caja" value={item.paquetes_por_caja} onChange={(v) => updateExtractedItem(idx, 'paquetes_por_caja', v)} />
+                      <NumberField label="Unidades por paquete" value={item.unidades_por_paquete} onChange={(v) => updateExtractedItem(idx, 'unidades_por_paquete', v)} />
+                      <NumberField label="Unidades sueltas" value={item.unidades_sueltas} onChange={(v) => updateExtractedItem(idx, 'unidades_sueltas', v)} />
+                      <NumberField label="Costo por caja (S/)" value={item.costo_caja} onChange={(v) => updateExtractedItem(idx, 'costo_caja', v)} step="0.01" />
+                      <NumberField label="Costo por paquete (S/)" value={item.costo_paquete} onChange={(v) => updateExtractedItem(idx, 'costo_paquete', v)} step="0.01" />
+                      <NumberField label="Costo total (opcional, S/)" value={item.costo_total} onChange={(v) => updateExtractedItem(idx, 'costo_total', v)} step="0.01" />
+                      <NumberField label="Precio venta por unidad (S/)" value={item.precio_venta} onChange={(v) => updateExtractedItem(idx, 'precio_venta', v)} step="0.01" />
+                      <NumberField label="Precio venta por paquete (S/)" value={item.precio_paquete} onChange={(v) => updateExtractedItem(idx, 'precio_paquete', v)} step="0.01" />
+                    </div>
+                    <div className="grid grid-cols-2 gap-1 text-center text-[10px]">
+                      <div className="rounded bg-white p-2"><div className="text-muted">Unidades que se agregan</div><div className="font-mono font-bold">{prev.totalU}</div></div>
+                      <div className="rounded bg-white p-2"><div className="text-muted">Costo registrado</div><div className="font-mono font-bold">{costoCalculado(item) == null ? 'Sin costo' : formatMoney(costoCalculado(item))}</div></div>
+                      <div className="col-span-2 rounded bg-white p-1 text-left text-[9px] text-muted">Si no conoces el costo, déjalo vacío. El costo total ingresado prevalece; si lo dejas vacío, se calcula con el costo por caja o paquete.</div>
+                      {costoCalculado(item) != null && <div className="col-span-2 rounded bg-white p-1 text-[9px] text-muted">Costo aproximado por unidad: {formatMoney(prev.cu)}</div>}
                     </div>
                   </div>
                 );
@@ -406,17 +481,26 @@ Responde SOLO JSON sin backticks:
                 <select className="mb-2 w-full rounded-lg bg-white p-2 text-xs font-bold" value={item.categoria_id} onChange={(e) => updateManualItem(idx, 'categoria_id', e.target.value)}>
                   {categories.map((c) => <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>)}
                 </select>
-                <div className="grid grid-cols-2 gap-2 mb-2">
-                  <div><label className="text-[9px] font-bold text-muted">Paquetes</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.paquetes} onChange={(e) => updateManualItem(idx, 'paquetes', e.target.value)} /></div>
-                  <div><label className="text-[9px] font-bold text-muted">Unidades sueltas</label><input type="number" min="0" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_sueltas || '0'} onChange={(e) => updateManualItem(idx, 'unidades_sueltas', e.target.value)} /></div>
-                  <div><label className="text-[9px] font-bold text-muted">Uds/paquete</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.unidades_por_paquete} onChange={(e) => updateManualItem(idx, 'unidades_por_paquete', e.target.value)} /></div>
-                  <div><label className="text-[9px] font-bold text-muted">Costo total (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs" value={item.costo_total} onChange={(e) => updateManualItem(idx, 'costo_total', e.target.value)} /></div>
-                  <div><label className="text-[9px] font-bold text-bodega">Precio venta (S/)</label><input type="number" className="w-full rounded-lg bg-white p-1.5 font-mono text-xs font-bold text-bodega" value={item.precio_venta} onChange={(e) => updateManualItem(idx, 'precio_venta', e.target.value)} /></div>
+                <div className="mb-2 grid grid-cols-2 gap-2">
+                  <Input label="Unidad de compra (ej. caja)" value={item.unidad_compra} onChange={(e) => updateManualItem(idx, 'unidad_compra', e.target.value)} />
+                  <Input label="Unidad de venta (ej. botella)" value={item.unidad_venta} onChange={(e) => updateManualItem(idx, 'unidad_venta', e.target.value)} />
                 </div>
-                <div className="grid grid-cols-3 gap-1 text-center text-[9px]">
-                  <div className="rounded bg-white p-1"><div className="text-muted">Total uds</div><div className="font-mono font-bold">{prev.totalU}</div></div>
-                  <div className="rounded bg-white p-1"><div className="text-muted">Costo/ud</div><div className="font-mono font-bold">{formatMoney(prev.cu)}</div></div>
-                  <div className="rounded bg-white p-1"><div className="text-muted">Margen</div><div className={`font-mono font-bold ${prev.margen >= 30 ? 'text-bodega' : prev.margen >= 15 ? 'text-yellow' : 'text-red'}`}>{prev.margen.toFixed(0)}%</div></div>
+                <div className="mb-2 grid grid-cols-2 gap-2">
+                  <NumberField label="Cajas" value={item.cajas} onChange={(v) => updateManualItem(idx, 'cajas', v)} />
+                  <NumberField label="Paquetes sueltos" value={item.paquetes} onChange={(v) => updateManualItem(idx, 'paquetes', v)} />
+                  <NumberField label="Paquetes por caja" value={item.paquetes_por_caja} onChange={(v) => updateManualItem(idx, 'paquetes_por_caja', v)} />
+                  <NumberField label="Unidades por paquete" value={item.unidades_por_paquete} onChange={(v) => updateManualItem(idx, 'unidades_por_paquete', v)} />
+                  <NumberField label="Unidades sueltas" value={item.unidades_sueltas} onChange={(v) => updateManualItem(idx, 'unidades_sueltas', v)} />
+                  <NumberField label="Costo por caja (S/)" value={item.costo_caja} onChange={(v) => updateManualItem(idx, 'costo_caja', v)} step="0.01" />
+                  <NumberField label="Costo por paquete (S/)" value={item.costo_paquete} onChange={(v) => updateManualItem(idx, 'costo_paquete', v)} step="0.01" />
+                  <NumberField label="Costo total (opcional, S/)" value={item.costo_total} onChange={(v) => updateManualItem(idx, 'costo_total', v)} step="0.01" />
+                  <NumberField label="Precio venta por unidad (S/)" value={item.precio_venta} onChange={(v) => updateManualItem(idx, 'precio_venta', v)} step="0.01" />
+                  <NumberField label="Precio venta por paquete (S/)" value={item.precio_paquete} onChange={(v) => updateManualItem(idx, 'precio_paquete', v)} step="0.01" />
+                </div>
+                <div className="grid grid-cols-2 gap-1 text-center text-[10px]">
+                  <div className="rounded bg-white p-2"><div className="text-muted">Unidades que se agregan</div><div className="font-mono font-bold">{prev.totalU}</div></div>
+                  <div className="rounded bg-white p-2"><div className="text-muted">Costo registrado</div><div className="font-mono font-bold">{costoCalculado(item) == null ? 'Sin costo' : formatMoney(costoCalculado(item))}</div></div>
+                  <div className="col-span-2 rounded bg-white p-1 text-left text-[9px] text-muted">Puedes dejar los campos de costo vacíos. El costo total ingresado prevalece; si no lo llenas, se calcula con el costo por caja o paquete. Para guardar, ingresa producto y cantidad.</div>
                 </div>
                 {manualItems.length > 1 && (
                   <button onClick={() => setManualItems(manualItems.filter((_, i) => i !== idx))} className="mt-2 text-[10px] font-bold text-red">🗑️ Quitar</button>

@@ -13,7 +13,7 @@ export default function Productos() {
   const [loading, setLoading] = useState(true);
   const [modalOpen, setModalOpen] = useState(false);
   const [editId, setEditId] = useState(null);
-  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+  const [form, setForm] = useState({ nombre: '', categoria_id: '', precio: '', precio_paquete: '', unidad_compra: '', paquetes_por_caja: '', unidades_por_presentacion: '', unidad_venta: '' });
   const [adjustProduct, setAdjustProduct] = useState(null);
   const [adjustment, setAdjustment] = useState({ tipo: 'ajuste_entrada', cantidad: '', nota: '' });
   const [savingAdjustment, setSavingAdjustment] = useState(false);
@@ -36,7 +36,7 @@ export default function Productos() {
 
   const openNew = () => {
     setEditId(null);
-    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: '' });
+    setForm({ nombre: '', categoria_id: categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', paquetes_por_caja: '', unidades_por_presentacion: '', unidad_venta: '' });
     setImgFile(null);
     setPreview(null);
     setModalOpen(true);
@@ -44,7 +44,7 @@ export default function Productos() {
 
   const openChicleSetup = () => {
     setEditId(null);
-    setForm({ nombre: 'Chicle', categoria_id: categories.find((c) => /dulce|golos/i.test(c.nombre))?.id || categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', unidades_por_presentacion: '', unidad_venta: 'chicle' });
+    setForm({ nombre: 'Chicle', categoria_id: categories.find((c) => /dulce|golos/i.test(c.nombre))?.id || categories[0]?.id || '', precio: '', precio_paquete: '', unidad_compra: '', paquetes_por_caja: '', unidades_por_presentacion: '', unidad_venta: 'chicle' });
     setImgFile(null);
     setPreview(null);
     setModalOpen(true);
@@ -58,6 +58,7 @@ export default function Productos() {
       precio: p.precio,
       precio_paquete: p.precio_paquete ?? '',
       unidad_compra: p.unidad_compra || '',
+      paquetes_por_caja: p.paquetes_por_caja || '',
       unidades_por_presentacion: p.unidades_por_presentacion || '',
       unidad_venta: p.unidad_venta || '',
     });
@@ -74,7 +75,7 @@ export default function Productos() {
   };
 
   const save = async () => {
-    const { nombre, categoria_id, precio, precio_paquete, unidad_compra, unidades_por_presentacion, unidad_venta } = form;
+    const { nombre, categoria_id, precio, precio_paquete, unidad_compra, paquetes_por_caja, unidades_por_presentacion, unidad_venta } = form;
     if (!nombre.trim() || precio === '') {
       showToast('Completa todos los campos', 'error');
       return;
@@ -83,8 +84,20 @@ export default function Productos() {
       showToast('Las unidades por presentación deben ser un entero positivo', 'error');
       return;
     }
+    if (paquetes_por_caja !== '' && (!Number.isInteger(Number(paquetes_por_caja)) || Number(paquetes_por_caja) <= 0)) {
+      showToast('Los paquetes por caja deben ser un entero positivo', 'error');
+      return;
+    }
+    if (paquetes_por_caja !== '' && (!unidades_por_presentacion || Number(unidades_por_presentacion) <= 0)) {
+      showToast('Indica cuántas unidades tiene cada paquete antes de configurar la caja', 'error');
+      return;
+    }
     if (precio_paquete !== '' && (!Number.isFinite(Number(precio_paquete)) || Number(precio_paquete) < 0)) {
       showToast('El precio por paquete debe ser un monto válido', 'error');
+      return;
+    }
+    if (precio_paquete !== '' && (!unidades_por_presentacion || Number(unidades_por_presentacion) <= 0)) {
+      showToast('Indica cuántas unidades tiene cada paquete para venderlo por paquete', 'error');
       return;
     }
     try {
@@ -94,6 +107,7 @@ export default function Productos() {
         precio: parseFloat(precio),
         precio_paquete: precio_paquete === '' ? null : parseFloat(precio_paquete),
         unidad_compra: unidad_compra.trim() || null,
+        paquetes_por_caja: paquetes_por_caja ? parseInt(paquetes_por_caja) : null,
         unidades_por_presentacion: unidades_por_presentacion ? parseInt(unidades_por_presentacion) : null,
         unidad_venta: unidad_venta.trim() || null,
       };
@@ -242,11 +256,12 @@ export default function Productos() {
             <option key={c.id} value={c.id}>{c.emoji} {c.nombre}</option>
           ))}
         </Select>
-        <Input label="Precio de venta (S/)" type="number" step="0.10" min="0" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} />
+        <Input label="Precio de venta por unidad (S/)" type="number" step="0.10" min="0" value={form.precio} onChange={(e) => setForm({ ...form, precio: e.target.value })} />
         <Input label="Precio de venta por paquete (opcional)" type="number" step="0.10" min="0" value={form.precio_paquete} onChange={(e) => setForm({ ...form, precio_paquete: e.target.value })} placeholder="Solo si también vendes por paquete" />
-        <p className="mb-2 text-[11px] font-bold text-muted">El stock se inicia en cero. Registra entradas desde Compras o mediante un ajuste de inventario.</p>
-        <Input label="Unidad de compra (ej. caja)" value={form.unidad_compra} onChange={(e) => setForm({ ...form, unidad_compra: e.target.value })} placeholder="Caja, paquete, fardo…" />
-        <Input label="Unidades por presentación" type="number" min="1" step="1" value={form.unidades_por_presentacion} onChange={(e) => setForm({ ...form, unidades_por_presentacion: e.target.value })} placeholder="Ej. 12" />
+        <p className="mb-2 text-[11px] font-bold text-muted">El stock se registra en unidades individuales. Las cajas y paquetes se convierten según estas cantidades.</p>
+        <Input label="Presentación de compra mayor (opcional)" value={form.unidad_compra} onChange={(e) => setForm({ ...form, unidad_compra: e.target.value })} placeholder="Ej. caja" />
+        <Input label="Paquetes dentro de cada caja (opcional)" type="number" min="1" step="1" value={form.paquetes_por_caja} onChange={(e) => setForm({ ...form, paquetes_por_caja: e.target.value })} placeholder="Ej. 8" />
+        <Input label="Unidades dentro de cada paquete (opcional)" type="number" min="1" step="1" value={form.unidades_por_presentacion} onChange={(e) => setForm({ ...form, unidades_por_presentacion: e.target.value })} placeholder="Ej. 12" />
         <Input label="Unidad de venta (ej. botella)" value={form.unidad_venta} onChange={(e) => setForm({ ...form, unidad_venta: e.target.value })} placeholder="Unidad, botella, bolsa…" />
         <Btn onClick={save}>Guardar</Btn>
         <Btn variant="ghost" onClick={() => setModalOpen(false)}>Cancelar</Btn>

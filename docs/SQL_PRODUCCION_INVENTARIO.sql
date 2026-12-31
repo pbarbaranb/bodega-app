@@ -13,6 +13,7 @@ begin;
 -- 1. Atributos del producto y snapshot del costo en cada venta.
 alter table public.productos
   add column if not exists unidad_compra text,
+  add column if not exists paquetes_por_caja integer,
   add column if not exists unidades_por_presentacion integer,
   add column if not exists unidad_venta text,
   add column if not exists precio_paquete numeric(12,2),
@@ -23,6 +24,16 @@ alter table public.venta_items
   add column if not exists cantidad_paquetes integer not null default 0,
   add column if not exists unidades_por_paquete integer,
   add column if not exists precio_paquete numeric(12,2);
+
+alter table public.costos
+  add column if not exists cajas integer not null default 0,
+  add column if not exists paquetes_por_caja integer,
+  add column if not exists paquetes_sueltos integer not null default 0,
+  add column if not exists unidades_sueltas integer not null default 0,
+  add column if not exists costo_caja numeric(12,2),
+  add column if not exists costo_paquete numeric(12,2);
+
+alter table public.costos alter column costo_unitario drop not null;
 
 alter table public.ventas
   add column if not exists vuelto_chicle_cantidad integer not null default 0,
@@ -100,9 +111,9 @@ revoke all on public.inventario_movimientos from anon, authenticated;
 grant select on public.inventario_movimientos to authenticated;
 revoke all on sequence public.inventario_movimientos_id_seq from anon, authenticated;
 
--- 3. Compra transaccional. Cada item: producto_id (opcional), nombre,
--- categoria_id (opcional), paquetes, unidades_por_paquete, costo_total,
--- precio_venta (opcional). Si producto_id no se indica, crea el producto.
+-- 3. Compra transaccional. Cada item puede indicar cajas, paquetes sueltos,
+-- unidades sueltas, equivalencias de caja/paquete y costos opcionales. El stock
+-- siempre se convierte y guarda en unidades individuales.
 create or replace function public.rpc_registrar_compra(
   p_proveedor text,
   p_fecha_compra date,
@@ -120,11 +131,15 @@ declare
   v_producto_id integer;
   v_producto public.productos%rowtype;
   v_costo_id bigint;
+  v_cajas integer;
   v_paquetes integer;
+  v_paquetes_por_caja integer;
   v_unidades_paquete integer;
   v_unidades integer;
   v_unidades_sueltas integer;
   v_costo_total numeric(12,2);
+  v_costo_caja numeric(12,2);
+  v_costo_paquete numeric(12,2);
   v_costo_unitario numeric(12,4);
   v_precio_venta numeric(12,2);
   v_precio_paquete numeric(12,2);
@@ -142,21 +157,43 @@ begin
     raise exception 'La compra debe incluir al menos un producto';
   end if;
 
-  -- Valida todas las cantidades y costos antes de crear registros.
+  -- Valida cantidades y costos antes de crear registros. El costo es opcional.
   for v_item in select value from jsonb_array_elements(p_items)
   loop
-    v_paquetes := (v_item->>'paquetes')::integer;
-    v_unidades_paquete := (v_item->>'unidades_por_paquete')::integer;
+    v_cajas := coalesce(nullif(v_item->>'cajas','')::integer, 0);
+    v_paquetes := coalesce(nullif(v_item->>'paquetes','')::integer, 0);
+    v_paquetes_por_caja := coalesce(nullif(v_item->>'paquetes_por_caja','')::integer, 0);
+    v_unidades_paquete := coalesce(nullif(v_item->>'unidades_por_paquete','')::integer, 0);
     v_unidades_sueltas := coalesce(nullif(v_item->>'unidades_sueltas','')::integer, 0);
-    v_costo_total := (v_item->>'costo_total')::numeric;
-    if v_paquetes < 0 or v_unidades_sueltas < 0 or v_unidades_paquete <= 0 or v_costo_total <= 0
-       or (v_paquetes = 0 and v_unidades_sueltas = 0) then
-      raise exception 'Ingresa paquetes o unidades sueltas y un costo positivo';
+    v_costo_total := nullif(v_item->>'costo_total','')::numeric;
+    v_costo_caja := nullif(v_item->>'costo_caja','')::numeric;
+    v_costo_paquete := nullif(v_item->>'costo_paquete','')::numeric;
+    v_precio_venta := nullif(v_item->>'precio_venta','')::numeric;
+    v_precio_paquete := nullif(v_item->>'precio_paquete','')::numeric;
+    if v_cajas < 0 or v_paquetes < 0 or v_paquetes_por_caja < 0 or v_unidades_sueltas < 0 or v_unidades_paquete < 0
+       or (v_cajas = 0 and v_paquetes = 0 and v_unidades_sueltas = 0) then
+      raise exception 'Ingresa una cantidad positiva en cajas, paquetes o unidades';
     end if;
-    if (v_paquetes::bigint * v_unidades_paquete::bigint + v_unidades_sueltas) > 2147483647 then
+    if v_cajas > 0 and (v_paquetes_por_caja <= 0 or v_unidades_paquete <= 0) then
+      raise exception 'Para registrar cajas indica paquetes por caja y unidades por paquete';
+    end if;
+    if v_paquetes > 0 and v_unidades_paquete <= 0 then
+      raise exception 'Para registrar paquetes indica unidades por paquete';
+    end if;
+    if v_precio_paquete is not null and v_unidades_paquete <= 0 then
+      raise exception 'Para definir precio por paquete indica unidades por paquete';
+    end if;
+    if (v_costo_total is not null and v_costo_total < 0)
+       or (v_costo_caja is not null and v_costo_caja < 0)
+       or (v_costo_paquete is not null and v_costo_paquete < 0)
+       or (v_precio_venta is not null and v_precio_venta < 0)
+       or (v_precio_paquete is not null and v_precio_paquete < 0) then
+      raise exception 'Costos y precios no pueden ser negativos';
+    end if;
+    if ((v_cajas::bigint * v_paquetes_por_caja + v_paquetes) * v_unidades_paquete + v_unidades_sueltas) > 2147483647 then
       raise exception 'La cantidad de unidades excede el límite permitido';
     end if;
-    v_suma := v_suma + v_costo_total;
+    v_suma := v_suma + coalesce(v_costo_total, 0);
   end loop;
 
   insert into public.compras (proveedor, total_pagado, fecha_compra, notas)
@@ -165,12 +202,16 @@ begin
 
   for v_item in select value from jsonb_array_elements(p_items)
   loop
-    v_paquetes := (v_item->>'paquetes')::integer;
-    v_unidades_paquete := (v_item->>'unidades_por_paquete')::integer;
+    v_cajas := coalesce(nullif(v_item->>'cajas','')::integer, 0);
+    v_paquetes := coalesce(nullif(v_item->>'paquetes','')::integer, 0);
+    v_paquetes_por_caja := coalesce(nullif(v_item->>'paquetes_por_caja','')::integer, 0);
+    v_unidades_paquete := coalesce(nullif(v_item->>'unidades_por_paquete','')::integer, 0);
     v_unidades_sueltas := coalesce(nullif(v_item->>'unidades_sueltas','')::integer, 0);
-    v_unidades := v_paquetes * v_unidades_paquete + v_unidades_sueltas;
-    v_costo_total := (v_item->>'costo_total')::numeric;
-    v_costo_unitario := round(v_costo_total / v_unidades, 4);
+    v_unidades := (v_cajas * v_paquetes_por_caja + v_paquetes) * v_unidades_paquete + v_unidades_sueltas;
+    v_costo_total := nullif(v_item->>'costo_total','')::numeric;
+    v_costo_unitario := case when v_costo_total > 0 then round(v_costo_total / v_unidades, 4) else null end;
+    v_costo_caja := nullif(v_item->>'costo_caja','')::numeric;
+    v_costo_paquete := nullif(v_item->>'costo_paquete','')::numeric;
     v_precio_venta := nullif(v_item->>'precio_venta','')::numeric;
     v_precio_paquete := nullif(v_item->>'precio_paquete','')::numeric;
 
@@ -180,11 +221,11 @@ begin
       end if;
       insert into public.productos
         (nombre, categoria_id, precio, stock, activo,
-         unidad_compra, unidades_por_presentacion, unidad_venta, costo_promedio, precio_paquete)
+         unidad_compra, paquetes_por_caja, unidades_por_presentacion, unidad_venta, costo_promedio, precio_paquete)
       values
         (trim(v_item->>'nombre'), nullif(v_item->>'categoria_id','')::integer,
-         coalesce(v_precio_venta, round(v_costo_unitario * 1.4, 2)), 0, true,
-         nullif(trim(v_item->>'unidad_compra'), ''), v_unidades_paquete,
+         coalesce(v_precio_venta, round(v_costo_unitario * 1.4, 2), 0), 0, true,
+         nullif(trim(v_item->>'unidad_compra'), ''), nullif(v_paquetes_por_caja, 0), nullif(v_unidades_paquete, 0),
          nullif(trim(v_item->>'unidad_venta'), ''), null, v_precio_paquete)
       returning id into v_producto_id;
     else
@@ -203,29 +244,30 @@ begin
     end if;
     -- En inventario legado sin costo previo, se usa el costo entrante como
     -- estimación para ponderar el saldo existente. Revisar el dato posteriormente.
-    if v_producto.stock > 0 and v_costo_anterior is null then
-      v_costo_anterior := v_costo_unitario;
-    end if;
+    if v_producto.stock > 0 and v_costo_anterior is null then v_costo_anterior := v_costo_unitario; end if;
 
     insert into public.costos
       (producto_id, proveedor, costo_total, unidades, costo_unitario,
-       compra_id, paquetes, unidades_por_paquete, total_unidades, precio_venta)
+       compra_id, paquetes, unidades_por_paquete, total_unidades, precio_venta,
+       cajas, paquetes_por_caja, paquetes_sueltos, unidades_sueltas, costo_caja, costo_paquete)
     values
-      (v_producto_id, trim(p_proveedor), v_costo_total, v_unidades,
-       v_costo_unitario, v_compra_id, v_paquetes, v_unidades_paquete,
-       v_unidades, coalesce(v_precio_venta, v_producto.precio))
+      (v_producto_id, trim(p_proveedor), coalesce(v_costo_total, 0), v_unidades,
+       v_costo_unitario, v_compra_id, v_cajas * v_paquetes_por_caja + v_paquetes, coalesce(nullif(v_unidades_paquete, 0), 1),
+       v_unidades, coalesce(v_precio_venta, v_producto.precio),
+       v_cajas, nullif(v_paquetes_por_caja, 0), v_paquetes, v_unidades_sueltas, v_costo_caja, v_costo_paquete)
     returning id into v_costo_id;
 
     update public.productos
     set stock = v_producto.stock + v_unidades,
-        costo_promedio = round(
+        costo_promedio = case when v_costo_unitario is null then v_producto.costo_promedio else round(
           ((v_producto.stock * coalesce(v_costo_anterior, v_costo_unitario))
             + (v_unidades * v_costo_unitario))
-          / (v_producto.stock + v_unidades), 4),
+          / (v_producto.stock + v_unidades), 4) end,
         precio = coalesce(v_precio_venta, precio),
         precio_paquete = coalesce(v_precio_paquete, precio_paquete),
         unidad_compra = coalesce(nullif(trim(v_item->>'unidad_compra'), ''), unidad_compra),
-        unidades_por_presentacion = v_unidades_paquete,
+        paquetes_por_caja = coalesce(nullif(v_paquetes_por_caja, 0), paquetes_por_caja),
+        unidades_por_presentacion = coalesce(nullif(v_unidades_paquete, 0), unidades_por_presentacion),
         unidad_venta = coalesce(nullif(trim(v_item->>'unidad_venta'), ''), unidad_venta)
     where id = v_producto_id;
 
@@ -475,7 +517,7 @@ select table_name, column_name, data_type
 from information_schema.columns
 where table_schema = 'public'
   and ((table_name = 'productos' and column_name in
-        ('unidad_compra','unidades_por_presentacion','unidad_venta','costo_promedio'))
+        ('unidad_compra','paquetes_por_caja','unidades_por_presentacion','unidad_venta','precio_paquete','costo_promedio'))
     or (table_name = 'venta_items' and column_name = 'costo_unitario'))
 order by table_name, ordinal_position;
 
