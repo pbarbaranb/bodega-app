@@ -206,13 +206,19 @@ function Caja({ data, onChanged }) {
   const [busy, setBusy] = useState(false);
   const [openForm, setOpenForm] = useState({ cash: '', yape: '', plin: '', fund: '', note: '' });
   const [closeForm, setCloseForm] = useState({ cash: '', yape: '', plin: '', fund: '', note: '' });
-  const [movement, setMovement] = useState({ account: 'cash', type: 'gasto_operativo', amount: '', note: '' });
+  const [movement, setMovement] = useState({ account: 'cash', type: 'gasto_operativo', direction: 'salida', amount: '', note: '' });
+  const [consumo, setConsumo] = useState({ productId: '', quantity: '', note: '' });
   const [transfer, setTransfer] = useState({ from: 'cash', to: 'yape', amount: '', note: '' });
   const [voucher, setVoucher] = useState(null);
   const [voucherDraft, setVoucherDraft] = useState(null);
   const [voucherBusy, setVoucherBusy] = useState(false);
   const [fiadoCliente, setFiadoCliente] = useState('');
   const [photoInputKey, setPhotoInputKey] = useState(0);
+
+  useEffect(() => {
+    if (!data.activeSession) return;
+    setCloseForm({ cash: String(data.balances.cash || 0), yape: String(data.balances.yape || 0), plin: String(data.balances.plin || 0), fund: String(data.fundBalance || 0), note: '' });
+  }, [data.activeSession?.id, data.balances.cash, data.balances.yape, data.balances.plin, data.fundBalance]);
 
   const openCaja = async () => {
     const balances = { cash: n(openForm.cash), yape: n(openForm.yape), plin: n(openForm.plin) };
@@ -238,7 +244,7 @@ function Caja({ data, onChanged }) {
   const saveMovement = async (e) => {
     e.preventDefault();
     if (!positiveMoney(movement.amount) || !movement.note.trim()) { showToast('Ingresa monto y motivo', 'error'); return; }
-    const direction = ['ingreso_manual','aporte_personal'].includes(movement.type) ? 'entrada' : 'salida';
+    const direction = movement.type === 'fondo_vuelto' ? movement.direction : ['ingreso_manual','aporte_personal'].includes(movement.type) ? 'entrada' : 'salida';
     setBusy(true);
     try {
       const { error } = await supabase.rpc('rpc_caja_registrar_movimiento', {
@@ -249,6 +255,23 @@ function Caja({ data, onChanged }) {
       if (error) throw error;
       setMovement({ ...movement, amount: '', note: '' }); showToast('Movimiento registrado', 'success'); onChanged();
     } catch (error) { showToast(error.message || 'No se pudo registrar el movimiento', 'error'); }
+    finally { setBusy(false); }
+  };
+  const saveConsumption = async (e) => {
+    e.preventDefault();
+    if (!consumo.productId || !Number.isInteger(Number(consumo.quantity)) || Number(consumo.quantity) <= 0 || !consumo.note.trim()) {
+      showToast('Elige producto, cantidad y motivo', 'error'); return;
+    }
+    setBusy(true);
+    try {
+      const { error } = await supabase.rpc('rpc_caja_consumo_personal', {
+        p_producto_id: Number(consumo.productId), p_cantidad: Number(consumo.quantity), p_nota: consumo.note.trim(),
+      });
+      if (error) throw error;
+      setConsumo({ productId: '', quantity: '', note: '' });
+      showToast('Consumo personal registrado; el inventario fue descontado sin ingreso en Caja', 'success');
+      onChanged();
+    } catch (error) { showToast(error.message || 'No se pudo registrar el consumo', 'error'); }
     finally { setBusy(false); }
   };
   const saveTransfer = async (e) => {
@@ -357,9 +380,18 @@ function Caja({ data, onChanged }) {
                   ['gasto_operativo','Gasto operativo'],['aporte_personal','Aporte personal'],['retiro_personal','Retiro personal'],['reinversion','Reinversión'],['ingreso_manual','Ingreso manual'],['fondo_vuelto','Fondo para vuelto'],
                 ]} />
               </div>
+              {movement.type === 'fondo_vuelto' && <SelectField label="Acción" value={movement.direction} onChange={(v) => setMovement({ ...movement, direction: v })} options={[['entrada','Apartar efectivo'],['salida','Liberar fondo']]} />}
               <div className="grid grid-cols-2 gap-2"><Field label="Monto (S/)" type="number" value={movement.amount} onChange={(v) => setMovement({ ...movement, amount: v })} /><Field label="Motivo" value={movement.note} onChange={(v) => setMovement({ ...movement, note: v })} /></div>
               {movement.type === 'fondo_vuelto' && <p className="text-[10px] text-muted">Aparta o libera una parte del efectivo como fondo. No cambia el saldo total disponible.</p>}
               <button disabled={busy} className="w-full rounded-xl bg-bodega py-3 text-xs font-extrabold text-white disabled:opacity-50">Registrar movimiento</button>
+            </form>
+          </Card>
+          <Card title="Consumo personal de productos">
+            <p className="mb-2 text-xs text-muted">Descuenta existencias y registra el motivo; no crea ingresos ni gastos de Caja.</p>
+            <form onSubmit={saveConsumption} className="space-y-2">
+              <SelectField label="Producto" value={consumo.productId} onChange={(v) => setConsumo({ ...consumo, productId: v })} options={[['','Selecciona producto'],...data.products.map((p) => [String(p.id),p.nombre+' · stock '+p.stock])]} />
+              <div className="grid grid-cols-2 gap-2"><Field label="Unidades" type="number" value={consumo.quantity} onChange={(v) => setConsumo({ ...consumo, quantity: v })} /><Field label="Motivo" value={consumo.note} onChange={(v) => setConsumo({ ...consumo, note: v })} /></div>
+              <button disabled={busy} className="w-full rounded-xl bg-ink py-3 text-xs font-extrabold text-white disabled:opacity-50">Registrar consumo</button>
             </form>
           </Card>
           <Card title="Transferir entre cuentas">
