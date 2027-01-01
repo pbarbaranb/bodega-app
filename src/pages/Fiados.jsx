@@ -198,6 +198,12 @@ export default function Fiados() {
   // Lista de clientes
   return (
     <>
+      <div className="mb-3 rounded-2xl bg-red/10 p-4">
+        <div className="text-[11px] font-bold text-muted">📒 Total que te deben</div>
+        <div className="font-mono text-2xl font-bold text-red">
+          {formatMoney(clientes.reduce((s, c) => s + c.totalDeuda, 0))}
+        </div>
+      </div>
       <div className="mb-3 flex gap-2">
         {[['pendientes', 'Con deuda'], ['todos', 'Todos']].map(([val, label]) => (
           <button key={val} onClick={() => setFilter(val)}
