@@ -168,6 +168,8 @@ declare
   v_cuenta text;
   v_actual numeric(12,2);
   v_contado numeric(12,2);
+  v_fondo_actual numeric(12,2);
+  v_fondo_delta numeric(12,2);
   v_fondo numeric(12,2) := round(coalesce(p_fondo_vuelto,0),2);
 begin
   select * into v_usuario from public.usuarios
@@ -187,6 +189,18 @@ begin
   if v_fondo < 0 or v_fondo > round(coalesce(nullif(p_saldos->>'cash','')::numeric,0),2) then
     raise exception 'El fondo para vuelto debe estar entre cero y el efectivo contado';
   end if;
+  select round(coalesce(sum(case when sentido='entrada' then monto else -monto end),0),2)
+    into v_fondo_actual from public.caja_movimientos where tipo='fondo_vuelto' and impacta_saldo is false;
+  v_fondo_delta := round(v_fondo-v_fondo_actual,2);
+  if v_fondo_delta <> 0 then
+    insert into public.caja_movimientos
+      (sesion_id,cuenta,sentido,tipo,monto,impacta_saldo,idempotency_key,nota,creado_por)
+    values
+      (v_sesion.id,'cash',case when v_fondo_delta>0 then 'entrada' else 'salida' end,'fondo_vuelto',
+       abs(v_fondo_delta),false,'fondo-cierre:'||v_sesion.id,'Ajuste según fondo contado al cierre',v_usuario.id);
+  end if;
+  v_differences := v_differences || jsonb_build_object('fondo_vuelto',v_fondo_delta);
+
   update public.caja_sesiones
   set estado='cerrada', cierre_saldos=coalesce(p_saldos,'{}'::jsonb),
       fondo_vuelto_cierre=v_fondo, diferencias_cierre=v_differences,
