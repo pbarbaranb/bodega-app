@@ -81,7 +81,7 @@ export function ProductsProvider({ children }) {
   }, 0);
 
   const cartItems = Object.entries(cart)
-    .filter(([, qty]) => qty > 0)
+    .filter(([, qty]) => (qty?.unidad || 0) > 0 || (qty?.paquete || 0) > 0)
     .map(([id, qty]) => {
       const p = products.find((x) => x.id === Number(id));
       return p ? { ...p, unidadQty: qty.unidad, paqueteQty: qty.paquete, qty: qty.unidad + qty.paquete * (Number(p.unidades_por_presentacion) || 0), lineTotal: p.precio * qty.unidad + (p.precio_paquete || 0) * qty.paquete } : null;
