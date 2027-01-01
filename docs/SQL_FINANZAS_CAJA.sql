@@ -353,7 +353,7 @@ begin
   ;
   return new;
 end;
-$;
+$$;
 drop trigger if exists ventas_caja_movimiento on public.ventas;
 create trigger ventas_caja_movimiento after insert on public.ventas
   for each row execute function public.fn_caja_registrar_venta();
@@ -378,7 +378,7 @@ begin
   ;
   return new;
 end;
-$;
+$$;
 drop trigger if exists fiado_pagos_caja_movimiento on public.fiado_pagos;
 create trigger fiado_pagos_caja_movimiento after insert on public.fiado_pagos
   for each row execute function public.fn_caja_registrar_abono_fiado();
