@@ -90,7 +90,7 @@ export function ProductsProvider({ children }) {
 
   const registerSale = async (extraData = {}) => {
     const items = cartItems.map((p) => ({ producto_id: p.id, cantidad: p.qty, cantidad_paquetes: p.paqueteQty }));
-    const { data: ventaId, error } = await supabase.rpc('rpc_registrar_venta', {
+    const { data: ventaId, error } = await supabase.rpc('rpc_registrar_venta_finanzas', {
       p_metodo_pago: selectedPay,
       p_items: items,
       p_extra: extraData,

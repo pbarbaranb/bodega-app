@@ -34,6 +34,8 @@ export default function Compras() {
   const [scanPhoto, setScanPhoto] = useState(null);
   const [scanning, setScanning]   = useState(false);
   const [saving, setSaving]       = useState(false);
+  const [cajaCuenta, setCajaCuenta] = useState('cash');
+  const [montoPagadoCompra, setMontoPagadoCompra] = useState('');
   const [extracted, setExtracted] = useState({ proveedor: '', fecha_compra: today(), items: [] });
   const ticketRef = useRef(null);
 
@@ -188,10 +190,12 @@ Responde SOLO JSON sin backticks:
     }
     setSaving(true);
     try {
-      const { error } = await supabase.rpc('rpc_registrar_compra', {
+      const { error } = await supabase.rpc('rpc_registrar_compra_finanzas', {
         p_proveedor: proveedor.trim(),
         p_fecha_compra: fecha || today(),
         p_notas: notas.trim() || null,
+        p_cuenta: cajaCuenta,
+        p_monto_pagado: montoPagadoCompra === '' ? null : Number(montoPagadoCompra),
         p_items: validos.map((item) => ({
           producto_id: item.producto_id ? Number(item.producto_id) : null,
           nombre: item.nombre?.trim() || null,
@@ -216,6 +220,8 @@ Responde SOLO JSON sin backticks:
       setScanOpen(false); setManualOpen(false);
       setScanStep(1); setScanPhoto(null);
       setManualItems([newItem()]);
+      setMontoPagadoCompra('');
+      setCajaCuenta('cash');
       await load();
     } catch (e) {
       showToast(e.message || 'Error guardando compra', 'error');
@@ -412,6 +418,15 @@ Responde SOLO JSON sin backticks:
           <>
             <Input label="Proveedor" value={extracted.proveedor} onChange={(e) => setExtracted({ ...extracted, proveedor: e.target.value })} />
             <Input label="Fecha de compra" type="date" value={extracted.fecha_compra} onChange={(e) => setExtracted({ ...extracted, fecha_compra: e.target.value })} />
+            <div className="mb-3 grid grid-cols-2 gap-2">
+              <label className="block text-[10px] font-bold uppercase text-muted">Cuenta de pago
+                <select className="mt-1 w-full rounded-xl bg-white p-2 text-sm font-bold normal-case text-ink" value={cajaCuenta} onChange={(e) => setCajaCuenta(e.target.value)}>
+                  <option value="cash">Efectivo</option><option value="yape">Yape</option><option value="plin">Plin</option>
+                </select>
+              </label>
+              <Input label="Pagado ahora (S/)" type="number" min="0" step="0.01" value={montoPagadoCompra} onChange={(e) => setMontoPagadoCompra(e.target.value)} />
+              <p className="col-span-2 -mt-2 text-[10px] font-bold text-muted">Déjalo vacío para registrar como pagado el costo total. Usa 0 si queda pendiente.</p>
+            </div>
             <p className="mb-2 text-xs font-bold text-muted">Verifica cada línea. Vincúlala a un producto existente o crea uno nuevo.</p>
 
             <div className="max-h-96 space-y-3 overflow-y-auto">
@@ -466,7 +481,15 @@ Responde SOLO JSON sin backticks:
         <Input label="Proveedor" value={manualForm.proveedor} onChange={(e) => setManualForm({ ...manualForm, proveedor: e.target.value })} placeholder="Ej: Makro, Distribuidora Sol" />
         <Input label="Fecha de compra" type="date" value={manualForm.fecha_compra} onChange={(e) => setManualForm({ ...manualForm, fecha_compra: e.target.value })} />
         <Input label="Notas (opcional)" value={manualForm.notas} onChange={(e) => setManualForm({ ...manualForm, notas: e.target.value })} placeholder="Ej: Compra semanal" />
-
+        <div className="mb-3 grid grid-cols-2 gap-2">
+              <label className="block text-[10px] font-bold uppercase text-muted">Cuenta de pago
+                <select className="mt-1 w-full rounded-xl bg-white p-2 text-sm font-bold normal-case text-ink" value={cajaCuenta} onChange={(e) => setCajaCuenta(e.target.value)}>
+                  <option value="cash">Efectivo</option><option value="yape">Yape</option><option value="plin">Plin</option>
+                </select>
+              </label>
+              <Input label="Pagado ahora (S/)" type="number" min="0" step="0.01" value={montoPagadoCompra} onChange={(e) => setMontoPagadoCompra(e.target.value)} />
+              <p className="col-span-2 -mt-2 text-[10px] font-bold text-muted">Déjalo vacío para registrar como pagado el costo total. Usa 0 si queda pendiente.</p>
+            </div>
         <p className="mb-2 text-xs font-extrabold uppercase text-muted">Productos</p>
         <div className="max-h-80 space-y-3 overflow-y-auto">
           {manualItems.map((item, idx) => {

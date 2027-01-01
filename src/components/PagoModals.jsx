@@ -33,10 +33,19 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   const [badges, setBadges] = useState({});
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState(null);
+  const [cuenta, setCuenta] = useState('yape');
+  const [clientes, setClientes] = useState([]);
+  const [clienteId, setClienteId] = useState('');
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
 
-  const reset = () => { setStep(1); setPhoto(null); setFields({ monto: '', operacion: '', fecha: '', pagador: '' }); setBadges({}); setReceipt(null); };
+  useEffect(() => {
+    if (!open) return;
+    supabase.from('clientes').select('id,nombre').eq('activo', true).order('nombre')
+      .then(({ data }) => setClientes(data || []));
+  }, [open]);
+
+  const reset = () => { setStep(1); setPhoto(null); setFields({ monto: '', operacion: '', fecha: '', pagador: '' }); setBadges({}); setReceipt(null); setCuenta('yape'); setClienteId(''); };
   const handleClose = () => { reset(); onClose(); };
 
   const onPhoto = async (e) => {
@@ -74,13 +83,19 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   };
 
   const confirm = async () => {
+    const montoPagado = Math.round((Number(fields.monto) || 0) * 100) / 100;
     if (!fields.operacion.trim()) { showToast('Ingresa el N° de operación', 'error'); return; }
+    if (montoPagado <= 0 || montoPagado > total) { showToast('El importe debe ser mayor a cero y no superar el total', 'error'); return; }
+    if (montoPagado < total && !clienteId) { showToast('Selecciona un cliente para registrar el saldo como fiado', 'error'); return; }
     setSaving(true);
     try {
       let voucherUrl = null;
       if (photo?.file) voucherUrl = await uploadImage(photo.file, `voucher_${Date.now()}.jpg`, 'vouchers').catch(() => null);
       await registerSale({
-        monto_yape: parseFloat(fields.monto) || total,
+        monto_yape: montoPagado,
+        monto_pagado: montoPagado,
+        caja_cuenta: cuenta,
+        cliente_id: montoPagado < total ? Number(clienteId) : null,
         numero_operacion: fields.operacion.trim(),
         fecha_hora: fields.fecha ? fields.fecha.replace('T', ' ') : null,
         nombre_pagador: fields.pagador.trim(),
@@ -131,6 +146,18 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
         ) : (
           <>
             <Input label="Monto pagado (S/)" badge={<AiBadge level={badges.monto} />} type="number" step="0.01" value={fields.monto} onChange={(e) => setFields({ ...fields, monto: e.target.value })} />
+            <label className="mb-3 block text-[11px] font-bold uppercase text-muted">Billetera
+              <select className="mt-1 w-full rounded-xl bg-white p-3 text-sm font-bold normal-case text-ink" value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
+                <option value="yape">Yape</option><option value="plin">Plin</option>
+              </select>
+            </label>
+            {Number(fields.monto) > 0 && Number(fields.monto) < total && (
+              <label className="mb-3 block text-[11px] font-bold uppercase text-muted">Cliente para el saldo fiado
+                <select className="mt-1 w-full rounded-xl bg-white p-3 text-sm font-bold normal-case text-ink" value={clienteId} onChange={(e) => setClienteId(e.target.value)}>
+                  <option value="">Selecciona cliente</option>{clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                </select>
+              </label>
+            )}
             <Input label="N° de operación" badge={<AiBadge level={badges.operacion} />} value={fields.operacion} onChange={(e) => setFields({ ...fields, operacion: e.target.value })} />
             <Input label="Fecha y hora del pago" type="datetime-local" badge={<AiBadge level={badges.fecha} />} value={fields.fecha} onChange={(e) => setFields({ ...fields, fecha: e.target.value })} />
             <Input label="Nombre del pagador" value={fields.pagador} onChange={(e) => setFields({ ...fields, pagador: e.target.value })} />
@@ -165,18 +192,27 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
   const [selBill, setSelBill] = useState(null);
   const [chicleQty, setChicleQty] = useState('');
   const [saving, setSaving] = useState(false);
+  const [clientes, setClientes] = useState([]);
+  const [clienteId, setClienteId] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    supabase.from('clientes').select('id,nombre').eq('activo', true).order('nombre')
+      .then(({ data }) => setClientes(data || []));
+  }, [open]);
 
   const BILLETES = [200, 100, 50, 20, 10, 5, 2, 1];
   const shown = BILLETES.filter((b) => b >= total).slice(0, 8);
   const rec = parseFloat(recibido) || 0;
   const vuelto = Math.round((rec - total) * 100) / 100;
-  const canConfirm = Math.round(rec * 100) >= Math.round(total * 100);
+  const isPartial = rec > 0 && Math.round(rec * 100) < Math.round(total * 100);
+  const canConfirm = rec > 0 && (!isPartial || Boolean(clienteId));
   const chicleProduct = products.find((p) => p.nombre.trim().toLowerCase() === 'chicle');
   const chicleCount = Number(chicleQty) || 0;
   const chicleImporte = chicleProduct ? Math.round(chicleCount * Number(chicleProduct.precio) * 100) / 100 : 0;
   const chicleValid = !chicleQty || (Number.isInteger(chicleCount) && chicleCount > 0 && Number(chicleProduct?.precio) > 0 && chicleCount <= (chicleProduct?.stock || 0) && chicleImporte <= Math.max(0, vuelto));
 
-  const handleClose = () => { setRecibido(''); setSelBill(null); setChicleQty(''); onClose(); };
+  const handleClose = () => { setRecibido(''); setSelBill(null); setChicleQty(''); setClienteId(''); onClose(); };
 
   const confirm = async () => {
     if (!canConfirm || !chicleValid) return;
@@ -184,6 +220,9 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
     try {
       await registerSale({
         monto_recibido: rec,
+        monto_pagado: Math.min(rec, total),
+        cliente_id: isPartial ? Number(clienteId) : null,
+        caja_cuenta: 'cash',
         vuelto: Math.max(0, vuelto),
         vuelto_chicle_producto_id: chicleQty ? chicleProduct?.id : null,
         vuelto_chicle_cantidad: chicleQty ? chicleCount : 0,
@@ -220,13 +259,20 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
         ))}
       </div>
       <Input label="O ingresa el monto recibido (S/)" type="number" step="0.5" min="0" value={recibido} onChange={(e) => { setRecibido(e.target.value); setSelBill(null); }} />
-      {canConfirm && vuelto >= 0.01 && (
+      {isPartial && (
+        <label className="mb-3 block text-[11px] font-bold uppercase text-muted">Cliente para el saldo fiado
+          <select className="mt-1 w-full rounded-xl bg-white p-3 text-sm font-bold normal-case text-ink" value={clienteId} onChange={(e) => setClienteId(e.target.value)}>
+            <option value="">Selecciona cliente</option>{clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+          </select>
+        </label>
+      )}
+      {canConfirm && !isPartial && vuelto >= 0.01 && (
         <div className="rounded-2xl bg-yellow/15 p-4 text-center mb-3">
           <div className="text-xs font-bold text-muted">Vuelto a dar</div>
           <div className="font-mono text-3xl font-bold text-yellow">{formatMoney(vuelto)}</div>
         </div>
       )}
-      {canConfirm && vuelto >= 0.01 && (chicleProduct ? (
+      {canConfirm && !isPartial && vuelto >= 0.01 && (chicleProduct ? (
         <div className="mb-3 rounded-xl bg-cream p-3">
           <label className="flex items-center gap-2 text-sm font-extrabold">
             <input type="checkbox" checked={Boolean(chicleQty)} onChange={(e) => setChicleQty(e.target.checked ? '1' : '')} />
@@ -239,7 +285,7 @@ export function PagoEfectivoModal({ open, onClose, total, onSuccess }) {
         </div>
       ) : <p className="mb-3 rounded-xl bg-yellow/15 p-3 text-xs font-bold">Para dar vuelto en chicles, crea el producto “Chicle”, define su precio por unidad y registra existencias en Productos.</p>)}
       {canConfirm && !chicleValid && <p className="mb-3 text-center text-sm font-bold text-red">⚠️ Verifica cantidad, stock y monto del vuelto en chicles</p>}
-      {rec > 0 && !canConfirm && <p className="mb-3 text-center text-sm font-bold text-red">⚠️ El monto es menor al total</p>}
+      {isPartial && !clienteId && <p className="mb-3 text-center text-sm font-bold text-red">⚠️ Elige cliente para guardar el saldo como fiado</p>}
       <Btn disabled={!canConfirm || !chicleValid || saving} onClick={confirm}>{saving ? 'Guardando...' : '✅ Confirmar cobro'}</Btn>
       <Btn variant="ghost" onClick={handleClose}>Cancelar</Btn>
     </BottomSheet>
