@@ -85,7 +85,10 @@ export default function Fiados() {
         p_cliente_id: selected.id,
         p_monto: monto,
         p_metodo: metodoPago,
+        p_cuenta: cuentaPago,
         p_nota: notaPago.trim() || null,
+        p_operacion: null,
+        p_fecha_operacion: null,
       });
       if (error) throw error;
 
