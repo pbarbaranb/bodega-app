@@ -33,10 +33,19 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   const [badges, setBadges] = useState({});
   const [saving, setSaving] = useState(false);
   const [receipt, setReceipt] = useState(null);
+  const [cuenta, setCuenta] = useState('yape');
+  const [clientes, setClientes] = useState([]);
+  const [clienteId, setClienteId] = useState('');
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
 
-  const reset = () => { setStep(1); setPhoto(null); setFields({ monto: '', operacion: '', fecha: '', pagador: '' }); setBadges({}); setReceipt(null); };
+  useEffect(() => {
+    if (!open) return;
+    supabase.from('clientes').select('id,nombre').eq('activo', true).order('nombre')
+      .then(({ data }) => setClientes(data || []));
+  }, [open]);
+
+  const reset = () => { setStep(1); setPhoto(null); setFields({ monto: '', operacion: '', fecha: '', pagador: '' }); setBadges({}); setReceipt(null); setCuenta('yape'); setClienteId(''); };
   const handleClose = () => { reset(); onClose(); };
 
   const onPhoto = async (e) => {
@@ -74,13 +83,19 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
   };
 
   const confirm = async () => {
+    const montoPagado = Math.round((Number(fields.monto) || 0) * 100) / 100;
     if (!fields.operacion.trim()) { showToast('Ingresa el N° de operación', 'error'); return; }
+    if (montoPagado <= 0 || montoPagado > total) { showToast('El importe debe ser mayor a cero y no superar el total', 'error'); return; }
+    if (montoPagado < total && !clienteId) { showToast('Selecciona un cliente para registrar el saldo como fiado', 'error'); return; }
     setSaving(true);
     try {
       let voucherUrl = null;
       if (photo?.file) voucherUrl = await uploadImage(photo.file, `voucher_${Date.now()}.jpg`, 'vouchers').catch(() => null);
       await registerSale({
-        monto_yape: parseFloat(fields.monto) || total,
+        monto_yape: montoPagado,
+        monto_pagado: montoPagado,
+        caja_cuenta: cuenta,
+        cliente_id: montoPagado < total ? Number(clienteId) : null,
         numero_operacion: fields.operacion.trim(),
         fecha_hora: fields.fecha ? fields.fecha.replace('T', ' ') : null,
         nombre_pagador: fields.pagador.trim(),
@@ -131,6 +146,18 @@ export function PagoPlinModal({ open, onClose, total, onSuccess }) {
         ) : (
           <>
             <Input label="Monto pagado (S/)" badge={<AiBadge level={badges.monto} />} type="number" step="0.01" value={fields.monto} onChange={(e) => setFields({ ...fields, monto: e.target.value })} />
+            <label className="mb-3 block text-[11px] font-bold uppercase text-muted">Billetera
+              <select className="mt-1 w-full rounded-xl bg-white p-3 text-sm font-bold normal-case text-ink" value={cuenta} onChange={(e) => setCuenta(e.target.value)}>
+                <option value="yape">Yape</option><option value="plin">Plin</option>
+              </select>
+            </label>
+            {Number(fields.monto) > 0 && Number(fields.monto) < total && (
+              <label className="mb-3 block text-[11px] font-bold uppercase text-muted">Cliente para el saldo fiado
+                <select className="mt-1 w-full rounded-xl bg-white p-3 text-sm font-bold normal-case text-ink" value={clienteId} onChange={(e) => setClienteId(e.target.value)}>
+                  <option value="">Selecciona cliente</option>{clientes.map((c) => <option key={c.id} value={c.id}>{c.nombre}</option>)}
+                </select>
+              </label>
+            )}
             <Input label="N° de operación" badge={<AiBadge level={badges.operacion} />} value={fields.operacion} onChange={(e) => setFields({ ...fields, operacion: e.target.value })} />
             <Input label="Fecha y hora del pago" type="datetime-local" badge={<AiBadge level={badges.fecha} />} value={fields.fecha} onChange={(e) => setFields({ ...fields, fecha: e.target.value })} />
             <Input label="Nombre del pagador" value={fields.pagador} onChange={(e) => setFields({ ...fields, pagador: e.target.value })} />
