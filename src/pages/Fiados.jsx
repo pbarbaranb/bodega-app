@@ -179,10 +179,12 @@ export default function Fiados() {
           <Input label="Monto a pagar (S/)" type="number" step="0.50" value={montoPago} onChange={(e) => setMontoPago(e.target.value)} />
           <div className="mb-3">
             <label className="mb-1 block text-[11px] font-bold uppercase text-muted">Método de pago</label>
-            <div className="grid grid-cols-2 gap-2">
-              {[['cash', '💵 Efectivo'], ['plin', '💚 Yape/Plin']].map(([val, label]) => (
-                <button key={val} onClick={() => setMetodoPago(val)}
-                  className={`rounded-xl py-3 text-xs font-extrabold ${metodoPago === val ? 'bg-bodega text-white' : 'bg-cream text-ink'}`}>
+            <div className="grid grid-cols-3 gap-2">
+              {[
+                ['cash', '💵 Efectivo'], ['yape', '💜 Yape'], ['plin', '💚 Plin'],
+              ].map(([val, label]) => (
+                <button key={val} onClick={() => { setCuentaPago(val); setMetodoPago(val === 'cash' ? 'cash' : 'plin'); }}
+                  className={`rounded-xl py-3 text-xs font-extrabold ${cuentaPago === val ? 'bg-bodega text-white' : 'bg-cream text-ink'}`}>
                   {label}
                 </button>
               ))}
