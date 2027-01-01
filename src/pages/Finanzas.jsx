@@ -311,7 +311,7 @@ function Caja({ data, onChanged }) {
     finally { setVoucherBusy(false); setPhotoInputKey((k) => k + 1); }
   };
   const existingVoucher = voucherDraft?.operation
-    ? data.movements.find((m) => m.operacion_externa?.trim() === voucherDraft.operation.trim())
+    ? data.movements.find((m) => m.cuenta === voucherDraft.account && m.operacion_externa?.trim() === voucherDraft.operation.trim())
     : null;
   const confirmVoucher = async () => {
     if (!voucherDraft || !positiveMoney(voucherDraft.amount) || !voucherDraft.operation.trim()) { showToast('Completa importe y número de operación antes de confirmar', 'error'); return; }
