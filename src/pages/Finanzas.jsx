@@ -248,7 +248,7 @@ function Caja({ data, onChanged }) {
     setBusy(true);
     try {
       const { error } = await supabase.rpc('rpc_caja_registrar_movimiento', {
-        p_cuenta: movement.account, p_sentido: direction, p_tipo: movement.type,
+        p_cuenta: movement.type === 'fondo_vuelto' ? 'cash' : movement.account, p_sentido: direction, p_tipo: movement.type,
         p_monto: Number(movement.amount), p_nota: movement.note.trim(),
         p_idempotency_key: `manual:${crypto.randomUUID()}`, p_operacion_externa: null, p_fecha_operacion: null,
       });
