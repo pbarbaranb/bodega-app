@@ -14,6 +14,7 @@ export default function Fiados() {
   const [pagoOpen, setPagoOpen] = useState(false);
   const [montoPago, setMontoPago] = useState('');
   const [metodoPago, setMetodoPago] = useState('cash');
+  const [cuentaPago, setCuentaPago] = useState('cash');
   const [notaPago, setNotaPago]   = useState('');
   const [saving, setSaving]       = useState(false);
   const [filter, setFilter]       = useState('pendientes'); // 'pendientes' | 'todos'
@@ -80,7 +81,7 @@ export default function Fiados() {
     if (monto > saldoPendiente + 0.001) { showToast(`El monto no puede superar la deuda (${formatMoney(saldoPendiente)})`, 'error'); return; }
     setSaving(true);
     try {
-      const { error } = await supabase.rpc('rpc_registrar_abono', {
+      const { error } = await supabase.rpc('rpc_registrar_abono_finanzas', {
         p_cliente_id: selected.id,
         p_monto: monto,
         p_metodo: metodoPago,
@@ -161,7 +162,7 @@ export default function Fiados() {
               <div key={p.id} className="flex justify-between border-b border-black/5 py-2 last:border-0 text-sm">
                 <div>
                   <div className="font-bold">{formatDateTime(p.created_at)}</div>
-                  <div className="text-xs text-muted">{p.metodo_pago === 'plin' ? '💚 Yape/Plin' : '💵 Efectivo'}{p.nota ? ` · ${p.nota}` : ''}</div>
+                  <div className="text-xs text-muted">{p.caja_cuenta ? ({ cash: '💵 Efectivo', yape: '💜 Yape', plin: '💚 Plin' }[p.caja_cuenta]) : p.metodo_pago === 'plin' ? '💚 Yape/Plin' : '💵 Efectivo'}{p.nota ? ` · ${p.nota}` : ''}</div>
                 </div>
                 <span className="font-mono font-bold text-bodega">{formatMoney(p.monto)}</span>
               </div>
