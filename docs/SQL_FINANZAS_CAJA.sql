@@ -247,9 +247,9 @@ begin
     end if;
   end if;
   insert into public.caja_movimientos
-    (sesion_id,cuenta,sentido,tipo,monto,impacta_saldo,idempotency_key,nota,creado_por,fecha_operacion)
+    (sesion_id,cuenta,sentido,tipo,monto,impacta_saldo,operacion_externa,idempotency_key,nota,creado_por,fecha_operacion)
   values
-    (v_sesion.id,p_cuenta,p_sentido,p_tipo,v_monto,v_impacta,v_key,trim(p_nota),v_usuario.id,coalesce(p_fecha_operacion,now()))
+    (v_sesion.id,p_cuenta,p_sentido,p_tipo,v_monto,v_impacta,nullif(trim(p_operacion_externa),''),v_key,trim(p_nota),v_usuario.id,coalesce(p_fecha_operacion,now()))
   on conflict (idempotency_key) do nothing
   returning id into v_id;
   if v_id is null then select id into v_id from public.caja_movimientos where idempotency_key=v_key; end if;
@@ -322,7 +322,10 @@ begin
     (sesion_id,cuenta,sentido,tipo,monto,referencia_tipo,operacion_externa,idempotency_key,
      fecha_operacion,nota,creado_por)
   values
-    (v_sesion.id,p_cuenta,'entrada','ingreso_manual','',null,null,'',null,null,null);
+    (v_sesion.id,p_cuenta,'entrada','ingreso_manual',v_monto,'voucher',v_operation,
+     'voucher:'||v_operation,coalesce(p_fecha_operacion,now()),
+     coalesce(nullif(trim(p_nota),''),'Ingreso confirmado desde voucher'),v_usuario.id)
+  returning id into v_id;
   return v_id;
 end;
 $$;
@@ -347,10 +350,10 @@ begin
   values
     (v_cuenta,'entrada','venta',new.total,'venta',new.id,nullif(trim(new.numero_operacion),''),'venta:'||new.id,
      coalesce(new.fecha_hora::timestamptz,new.created_at),'Venta #'||new.id,v_usuario_id)
-  on conflict do nothing;
+  ;
   return new;
 end;
-$$;
+$;
 drop trigger if exists ventas_caja_movimiento on public.ventas;
 create trigger ventas_caja_movimiento after insert on public.ventas
   for each row execute function public.fn_caja_registrar_venta();
@@ -372,10 +375,10 @@ begin
   values
     (v_cuenta,'entrada','cobro_fiado',new.monto,'fiado_pago',new.id,nullif(trim(new.operacion_externa),''),'fiado-pago:'||new.id,
      new.created_at,'Abono de fiado, cliente #'||new.cliente_id,v_usuario_id)
-  on conflict do nothing;
+  ;
   return new;
 end;
-$$;
+$;
 drop trigger if exists fiado_pagos_caja_movimiento on public.fiado_pagos;
 create trigger fiado_pagos_caja_movimiento after insert on public.fiado_pagos
   for each row execute function public.fn_caja_registrar_abono_fiado();
