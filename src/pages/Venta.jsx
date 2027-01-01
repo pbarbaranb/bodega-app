@@ -99,10 +99,11 @@ export default function Venta() {
     (p.categorias?.nombre || '').toLowerCase().includes(termino)
   );
 
-  const topProducts = (topSellerIds || []).map((id) => products.find((p) => p.id === id)).filter(Boolean);
+  const topProducts = (topSellerIds || []).map((id) => products.find((p) => p.id === id)).filter((p) => p && Number(p.stock) > 0);
+  const productosDisponibles = productosFiltrados.filter((p) => Number(p.stock) > 0);
 
   const groups = {};
-  productosFiltrados.forEach((p) => {
+  productosDisponibles.forEach((p) => {
     const key = p.categorias?.nombre || 'Sin categoría';
     if (!groups[key]) groups[key] = { emoji: p.categorias?.emoji || '📦', items: [] };
     groups[key].items.push(p);
@@ -154,6 +155,11 @@ export default function Venta() {
           <div className="py-16 text-center">
             <div className="text-4xl">🔎</div>
             <p className="mt-2 text-sm font-bold text-muted">Ningún producto coincide con "{busqueda}"</p>
+          </div>
+        ) : productosDisponibles.length === 0 ? (
+          <div className="py-16 text-center">
+            <div className="text-4xl">📦</div>
+            <p className="mt-2 text-sm font-bold text-muted">No hay productos con stock disponible</p>
           </div>
         ) : (
           Object.entries(groups).sort(([a], [b]) => a.localeCompare(b)).map(([name, group]) => (
