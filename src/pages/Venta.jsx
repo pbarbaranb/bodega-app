@@ -9,30 +9,45 @@ function ProductCard({ p, qty, onAdd }) {
   const low = p.stock > 0 && p.stock < 5;
   const unitQty = qty?.unidad || 0;
   const packageQty = qty?.paquete || 0;
+  const hasPackagePrice = p.precio_paquete != null && Number(p.precio_paquete) > 0;
+  const packageUnits = Number(p.unidades_por_presentacion) || 0;
   return (
-    <div className={`relative overflow-hidden rounded-2xl bg-white text-left shadow-sm ${unitQty + packageQty > 0 ? 'ring-2 ring-bodega' : ''} ${p.stock === 0 ? 'opacity-50' : ''}`}>
-      {unitQty + packageQty > 0 && (
-        <span className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bodega text-xs font-extrabold text-white">
-          {unitQty + packageQty}
-        </span>
-      )}
-      <div className="flex h-24 items-center justify-center overflow-hidden bg-cream text-4xl">
-        {p.imagen_url
-          ? <img src={p.imagen_url} alt={p.nombre} className="h-full w-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
-          : p.categorias?.emoji || '📦'}
-      </div>
-      <div className="p-2.5">
-        <div className="line-clamp-2 text-xs font-extrabold leading-tight">{p.nombre}</div>
-        <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)} / {p.unidad_venta || 'unidad'}</div>
-        {p.precio_paquete && <div className="font-mono text-[10px] font-bold text-bodega">{formatMoney(p.precio_paquete)} / {p.unidad_compra || 'paquete'}</div>}
-        <div className={`text-[10px] font-bold ${p.stock === 0 ? 'text-red' : low ? 'text-yellow' : 'text-muted'}`}>
-          {p.stock === 0 ? '❌ Sin stock' : low ? `⚠️ ${p.stock} uds` : `${p.stock} uds`}
+    <div className="relative">
+      <button
+        type="button"
+        onClick={() => onAdd(p.id, 'unidad')}
+        disabled={p.stock === 0}
+        className={`relative block w-full overflow-hidden rounded-2xl bg-white text-left shadow-sm transition active:scale-[0.98] ${unitQty + packageQty > 0 ? 'ring-2 ring-bodega' : ''} ${p.stock === 0 ? 'opacity-50' : ''} ${hasPackagePrice ? 'pb-10' : ''}`}
+      >
+        {unitQty + packageQty > 0 && (
+          <span className="absolute right-2 top-2 z-10 flex h-6 w-6 items-center justify-center rounded-full bg-bodega text-xs font-extrabold text-white">
+            {unitQty + packageQty}
+          </span>
+        )}
+        <div className="flex h-24 items-center justify-center overflow-hidden bg-cream text-4xl">
+          {p.imagen_url
+            ? <img src={p.imagen_url} alt={p.nombre} className="h-full w-full object-cover" onError={(e) => { e.target.style.display = 'none'; }} />
+            : p.categorias?.emoji || '📦'}
         </div>
-      </div>
-      <div className="grid grid-cols-2 gap-1 p-2 pt-0">
-        <button onClick={() => onAdd(p.id, 'unidad')} disabled={p.stock === 0} className="rounded-lg bg-bodega/10 py-2 text-[10px] font-extrabold text-bodega">+ Unidad</button>
-        {p.precio_paquete && <button onClick={() => onAdd(p.id, 'paquete')} disabled={p.stock < (Number(p.unidades_por_presentacion) || Infinity)} className="rounded-lg bg-bodega py-2 text-[10px] font-extrabold text-white">+ Paquete</button>}
-      </div>
+        <div className="p-2.5">
+          <div className="line-clamp-2 text-xs font-extrabold leading-tight">{p.nombre}</div>
+          <div className="font-mono text-sm font-bold text-bodega">{formatMoney(p.precio)} / {p.unidad_venta || 'unidad'}</div>
+          {hasPackagePrice && <div className="font-mono text-[10px] font-bold text-bodega">{formatMoney(p.precio_paquete)} / {p.unidad_compra || 'paquete'}</div>}
+          <div className={`text-[10px] font-bold ${p.stock === 0 ? 'text-red' : low ? 'text-yellow' : 'text-muted'}`}>
+            {p.stock === 0 ? '❌ Sin stock' : low ? `⚠️ ${p.stock} uds` : `${p.stock} uds`}
+          </div>
+        </div>
+      </button>
+      {hasPackagePrice && (
+        <button
+          type="button"
+          onClick={() => onAdd(p.id, 'paquete')}
+          disabled={p.stock === 0 || packageUnits <= 0 || p.stock < packageUnits}
+          className="absolute bottom-2 right-2 z-10 rounded-lg bg-bodega px-2.5 py-1.5 text-[9px] font-extrabold text-white disabled:opacity-50"
+        >
+          + Paquete
+        </button>
+      )}
     </div>
   );
 }
