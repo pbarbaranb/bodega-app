@@ -45,7 +45,7 @@ export default function Compras() {
 
   function today() { return getPeruDate(); }
   function newItem(defaultCatId = '') {
-    return { nombre: '', categoria_id: defaultCatId, cajas: '0', paquetes: '0', unidades_sueltas: '0', paquetes_por_caja: '', unidades_por_paquete: '', costo_caja: '', costo_paquete: '', costo_total: '', precio_venta: '', precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
+    return { nombre: '', categoria_id: defaultCatId, mostrarCaja: false, cajas: '0', paquetes: '0', unidades_sueltas: '0', paquetes_por_caja: '', unidades_por_paquete: '', costo_caja: '', costo_paquete: '', costo_total: '', precio_venta: '', precio_paquete: '', unidad_compra: '', unidad_venta: '', esProductoExistente: false, producto_id: '' };
   }
 
   const load = async () => {
@@ -508,10 +508,19 @@ Responde SOLO JSON sin backticks:
                   <Input label="Unidad de compra (ej. caja)" value={item.unidad_compra} onChange={(e) => updateManualItem(idx, 'unidad_compra', e.target.value)} />
                   <Input label="Unidad de venta (ej. botella)" value={item.unidad_venta} onChange={(e) => updateManualItem(idx, 'unidad_venta', e.target.value)} />
                 </div>
+                <button
+                  type="button"
+                  onClick={() => setManualItems((current) => current.map((entry, i) => i === idx
+                    ? { ...entry, mostrarCaja: !entry.mostrarCaja, ...(entry.mostrarCaja ? { cajas: '0', paquetes_por_caja: '' } : {}) }
+                    : entry))}
+                  className="mb-2 rounded-lg bg-white px-3 py-2 text-[10px] font-extrabold text-bodega"
+                >
+                  {item.mostrarCaja ? '− Ocultar campos de caja' : '+ Agregar compra por caja'}
+                </button>
                 <div className="mb-2 grid grid-cols-2 gap-2">
-                  <NumberField label="Cajas" value={item.cajas} onChange={(v) => updateManualItem(idx, 'cajas', v)} />
+                  {item.mostrarCaja && <NumberField label="Cajas" value={item.cajas} onChange={(v) => updateManualItem(idx, 'cajas', v)} />}
                   <NumberField label="Paquetes sueltos" value={item.paquetes} onChange={(v) => updateManualItem(idx, 'paquetes', v)} />
-                  <NumberField label="Paquetes por caja" value={item.paquetes_por_caja} onChange={(v) => updateManualItem(idx, 'paquetes_por_caja', v)} />
+                  {item.mostrarCaja && <NumberField label="Paquetes por caja" value={item.paquetes_por_caja} onChange={(v) => updateManualItem(idx, 'paquetes_por_caja', v)} />}
                   <NumberField label="Unidades por paquete" value={item.unidades_por_paquete} onChange={(v) => updateManualItem(idx, 'unidades_por_paquete', v)} />
                   <NumberField label="Unidades sueltas" value={item.unidades_sueltas} onChange={(v) => updateManualItem(idx, 'unidades_sueltas', v)} />
                   <NumberField label="Costo por caja (S/)" value={item.costo_caja} onChange={(v) => updateManualItem(idx, 'costo_caja', v)} step="0.01" />
