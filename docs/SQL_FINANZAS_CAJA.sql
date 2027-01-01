@@ -58,11 +58,11 @@ create table if not exists public.caja_movimientos (
 );
 
 create unique index if not exists caja_movimiento_referencia_unica_idx
-  on public.caja_movimientos (referencia_tipo, referencia_id, tipo)
+  on public.caja_movimientos (referencia_tipo, referencia_id, tipo, cuenta)
   where referencia_tipo is not null and referencia_id is not null;
 
 create unique index if not exists caja_movimiento_operacion_unica_idx
-  on public.caja_movimientos (operacion_externa)
+  on public.caja_movimientos (cuenta, operacion_externa)
   where operacion_externa is not null and btrim(operacion_externa) <> '';
 
 create index if not exists caja_movimientos_fecha_idx
@@ -325,7 +325,7 @@ begin
   if p_cuenta not in ('yape','plin') or v_monto <= 0 or v_operation is null then raise exception 'Voucher incompleto: cuenta, monto y número de operación son obligatorios'; end if;
   select * into v_sesion from public.caja_sesiones where estado='abierta' for share;
   if not found then raise exception 'Abre Caja antes de confirmar vouchers'; end if;
-  select * into v_existing from public.caja_movimientos where operacion_externa=v_operation;
+  select * into v_existing from public.caja_movimientos where cuenta=p_cuenta and operacion_externa=v_operation;
   if found then
     if v_existing.cuenta<>p_cuenta or v_existing.monto<>v_monto then
       raise exception 'El número de operación ya existe con otra cuenta o monto';
